@@ -5,8 +5,7 @@ import { useRouter } from "next/navigation";
 import { 
   auth, 
   googleProvider, 
-  signInWithPopup, 
-  signInAnonymously 
+  signInWithPopup
 } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { syncUserSession } from "@/app/actions";
@@ -43,15 +42,6 @@ export default function LoginPage() {
     }
   };
 
-  const handleAnonymousLogin = async () => {
-    try {
-      await signInAnonymously(auth);
-    } catch (e) {
-      console.error(e);
-      alert("체험 모드 설정 중 오류가 발생했습니다.");
-    }
-  };
-
   if (loading) {
     return (
       <div className="min-h-screen bg-[#f7f8f4] flex items-center justify-center">
@@ -68,8 +58,7 @@ export default function LoginPage() {
         </span>
         <h1 className="mt-4 text-4xl font-black text-[#101612] tracking-tight">비답</h1>
         <p className="mt-2 text-sm text-[#566158] leading-6">
-          종이 답안지를 사진 촬영하여 가져오거나 수동 정답을 마킹해 생성할 수 있습니다. 
-          틀린 정답이 몇 번인지 가려둔 디지털 OMR 시트를 통해 온전히 본인의 힘으로 오답을 추론해 보세요.
+          온전히 본인의 힘으로 오답을 추론해 보세요.
         </p>
       </div>
 
@@ -82,17 +71,6 @@ export default function LoginPage() {
             >
               Google 계정으로 로그인
             </button>
-            <button
-              onClick={handleAnonymousLogin}
-              className="w-full flex h-12 items-center justify-center gap-3 border border-[#cfd7cc] bg-white hover:bg-[#f1f4ef] text-[#17201b] font-bold text-sm transition cursor-pointer"
-            >
-              일단 비회원으로 체험하기
-            </button>
-          </div>
-          <div className="mt-6 border-t border-[#dfe4dc] pt-4 text-center">
-            <p className="text-[11px] text-[#7a847b]">
-              Neon PostgreSQL 클라우드 DB 연동으로 언제 어디서든 이전의 마킹 풀이 기록을 즉시 불러올 수 있습니다.
-            </p>
           </div>
         </div>
       </div>

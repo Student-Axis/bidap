@@ -80,7 +80,7 @@ export default function DashboardPage() {
         <div className="mx-auto max-w-7xl px-5 py-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="text-lg font-black text-[#101612]">비답 대시보드</span>
-            <span className="text-[10px] bg-[#eef6e9] text-[#214832] font-black px-2 py-0.5 rounded">NEON Postgres</span>
+            <span className="text-[10px] bg-[#eef6e9] text-[#214832] font-black px-2 py-0.5 rounded">DIDAP DASHBOARD</span>
           </div>
           <div className="flex items-center gap-4 text-xs">
             <span className="font-semibold text-[#566158] hidden sm:inline">{user?.email || "체험 모드 회원"}</span>
@@ -133,7 +133,6 @@ export default function DashboardPage() {
           <div className="border border-[#cfd7cc] bg-white p-6 shadow-xs flex flex-col">
             <div className="flex items-center justify-between border-b border-[#dfe4dc] pb-3 mb-4">
               <h2 className="text-md font-bold">내 저장 정답지 리스트</h2>
-              <span className="text-[10px] bg-[#eef6e9] text-[#214832] font-black px-2 py-0.5 rounded">3-Table 관계형 정합</span>
             </div>
 
             <div className="divide-y divide-[#dfe4dc] max-h-[380px] overflow-y-auto flex-1 pr-1">
@@ -153,7 +152,7 @@ export default function DashboardPage() {
                         {sheet.title}
                       </p>
                       <p className="mt-1 text-[11px] text-[#667067]">
-                        문항 수: {sheet.answers.length}문항 (범위: {sheet.pageLabel})
+                        문항 수: {sheet.answers.length}문항 (과목: {sheet.pageLabel})
                       </p>
                     </div>
                     <div className="flex items-center gap-3">
