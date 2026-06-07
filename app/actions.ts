@@ -1,0 +1,187 @@
+"use server";
+
+import { neon } from "@neondatabase/serverless";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+function getDb() {
+  if (!databaseUrl) {
+    throw new Error("DATABASE_URL 환경 변수가 유실되었습니다. .env.local을 검수하세요.");
+  }
+  return neon(databaseUrl);
+}
+
+// 0. 3개 분할 테이블 자동 생성 및 외래키(Cascading) 규칙 적용
+async function ensureTables() {
+  const sql = getDb();
+  
+  // 1. users 테이블 (프로필 전용)
+  await sql`
+    CREATE TABLE IF NOT EXISTS users (
+      id VARCHAR(128) PRIMARY KEY, -- Firebase UID
+      email VARCHAR(255),
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `;
+
+  // 2. answer_sheets 테이블 (정답지 원본 보관)
+  await sql`
+    CREATE TABLE IF NOT EXISTS answer_sheets (
+      id SERIAL PRIMARY KEY,
+      title VARCHAR(255) NOT NULL,
+      page_label VARCHAR(50),
+      columns INTEGER,
+      answers JSONB NOT NULL,
+      warnings JSONB,
+      ocr_text TEXT,
+      user_id VARCHAR(128) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_sheet_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `;
+
+  // 3. user_progress 테이블 (진척도 전용 분리 테이블)
+  await sql`
+    CREATE TABLE IF NOT EXISTS user_progress (
+      id VARCHAR(255) PRIMARY KEY, -- "user_id_sheet_id" 합성 고유 키
+      user_id VARCHAR(128) NOT NULL,
+      sheet_id INTEGER NOT NULL,
+      user_answers JSONB NOT NULL, -- { "1": "3", "2": "5" } 형태의 유저 답안 마킹 정보
+      is_graded BOOLEAN DEFAULT FALSE,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_progress_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      CONSTRAINT fk_progress_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE
+    );
+  `;
+}
+
+// 1. 유저 로그인 시 데이터베이스 프로필 가입/갱신 동기화
+export async function syncUserSession(userId: string, email: string | null) {
+  await ensureTables();
+  const sql = getDb();
+
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${userId}, ${email})
+    ON CONFLICT (id) DO UPDATE
+    SET email = EXCLUDED.email
+  `;
+}
+
+// 2. 새로운 정답지 등록
+export async function saveAnswerSheet(data: {
+  title: string;
+  pageLabel: string;
+  columns: number;
+  answers: any[];
+  warnings: string[];
+  ocrText?: string;
+  userId: string;
+}) {
+  await ensureTables();
+  const sql = getDb();
+
+  // 방어 코드: users에 유저가 없을 경우 가입 선행
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${data.userId}, null)
+    ON CONFLICT (id) DO NOTHING
+  `;
+
+  const result = await sql`
+    INSERT INTO answer_sheets (title, page_label, columns, answers, warnings, ocr_text, user_id)
+    VALUES (
+      ${data.title}, 
+      ${data.pageLabel}, 
+      ${data.columns}, 
+      ${JSON.stringify(data.answers)}, 
+      ${JSON.stringify(data.warnings)}, 
+      ${data.ocrText || null}, 
+      ${data.userId}
+    )
+    RETURNING id, title, page_label as "pageLabel", columns, answers, warnings, ocr_text as "ocrText", user_id as "userId", created_at as "createdAt"
+  `;
+
+  return result[0];
+}
+
+// 3. 소유한 정답지 리스트 수집
+export async function getUserSheets(userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  const rows = await sql`
+    SELECT id, title, page_label as "pageLabel", columns, answers, warnings, ocr_text as "ocrText", user_id as "userId", created_at as "createdAt"
+    FROM answer_sheets
+    WHERE user_id = ${userId}
+    ORDER BY created_at DESC
+  `;
+
+  return rows;
+}
+
+// 4. 정답지 완전 삭제 (Cascade 관계 설정으로 user_progress의 종속 행들도 자동 파괴됩니다)
+export async function deleteAnswerSheet(sheetId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  await sql`
+    DELETE FROM answer_sheets 
+    WHERE id = ${sheetId} AND user_id = ${userId}
+  `;
+
+  return { success: true };
+}
+
+// 5. 마킹 진행 상황 세이브 (user_progress 전용 테이블 업서트)
+export async function saveUserProgress(
+  userId: string,
+  sheetId: number,
+  userAnswers: Record<number, string>,
+  isGraded: boolean
+) {
+  await ensureTables();
+  const sql = getDb();
+  const progressId = `${userId}_${sheetId}`;
+
+  // 방어 코드: users에 유저가 없을 경우 가입 선행
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${userId}, null)
+    ON CONFLICT (id) DO NOTHING
+  `;
+
+  await sql`
+    INSERT INTO user_progress (id, user_id, sheet_id, user_answers, is_graded, updated_at)
+    VALUES (
+      ${progressId}, 
+      ${userId}, 
+      ${sheetId}, 
+      ${JSON.stringify(userAnswers)}, 
+      ${isGraded}, 
+      CURRENT_TIMESTAMP
+    )
+    ON CONFLICT (id) 
+    DO UPDATE SET 
+      user_answers = EXCLUDED.user_answers,
+      is_graded = EXCLUDED.is_graded,
+      updated_at = CURRENT_TIMESTAMP
+  `;
+
+  return { success: true };
+}
+
+// 6. 마킹 진행 상황 로드 (user_progress 전용 테이블 조회)
+export async function getUserProgress(userId: string, sheetId: number) {
+  await ensureTables();
+  const sql = getDb();
+  const progressId = `${userId}_${sheetId}`;
+
+  const rows = await sql`
+    SELECT user_answers as "userAnswers", is_graded as "isGraded"
+    FROM user_progress
+    WHERE id = ${progressId}
+  `;
+
+  return rows[0] || null;
+}

@@ -1,0 +1,482 @@
+"use client";
+
+import { useState, useMemo } from "react";
+
+type ExtractedAnswer = {
+  number: number;
+  answer: string;
+  kind: "choice" | "short";
+  confidence: number;
+  column: number;
+};
+
+type OmrLayoutProps = {
+  mode: "create" | "grading";
+  palette: {
+    primary: string;
+    fillBg: string;
+    accentBg: string;
+    solidText: string;
+    cellBorder: string;
+  };
+  title: string;
+  setTitle: (val: string) => void;
+  subject: string;
+  setSubject: (val: string) => void;
+  questionCount?: number;
+  setQuestionCount?: (val: number) => void;
+  answersList: ExtractedAnswer[];
+  userAnswers: Record<string | number, string>;
+  onChangeAnswer: (num: number, val: string) => void;
+  onChangeKind?: (num: number, kind: "choice" | "short") => void;
+  isGraded?: boolean;
+  onAction: () => void;
+  period: string;
+  setPeriod: (val: string) => void;
+};
+
+export default function OmrLayout({
+  mode,
+  palette,
+  title,
+  setTitle,
+  subject,
+  setSubject,
+  questionCount,
+  setQuestionCount,
+  answersList,
+  userAnswers,
+  onChangeAnswer,
+  onChangeKind,
+  isGraded = false,
+  onAction,
+  period,
+  setPeriod,
+}: OmrLayoutProps) {
+  
+  // 모바일 "한 문제 집중 모드"를 제어하기 위한 포커스 인덱스 상태
+  const [mobileActiveIndex, setMobileActiveIndex] = useState(0);
+
+  // OMR 가로 정렬 다단 구조 가공 (데스크톱 전용)
+  const columnCount = Math.ceil(answersList.length / 20);
+  const chunkedColumns = Array.from({ length: columnCount }, (_, i) => {
+    return answersList.slice(i * 20, (i + 1) * 20);
+  });
+
+  // 모바일 마킹 시 다음 문항 자동 이동 처리 헬퍼 (Auto-Advance)
+  const handleMobileSelection = (itemNum: number, value: string) => {
+    onChangeAnswer(itemNum, value);
+    // 선택을 기입했고, 다음 문항이 존재할 시 아주 부드럽게 자동 스크롤 전진
+    if (value !== "") {
+      setTimeout(() => {
+        setMobileActiveIndex((prev) => {
+          if (prev < answersList.length - 1) return prev + 1;
+          return prev;
+        });
+      }, 180);
+    }
+  };
+
+  // 진행 통계 계산
+  const answeredCount = useMemo(() => {
+    return answersList.filter((item) => (userAnswers[item.number] ?? "").trim() !== "").length;
+  }, [answersList, userAnswers]);
+
+  return (
+    <div className="w-full max-w-7xl">
+      
+      {/* ────────────────────────────────────────────────────────
+         [레이아웃 A] 데스크톱/태블릿 대형 뷰 (실물 규격 Q-net OMR 지면)
+         ──────────────────────────────────────────────────────── */}
+      <div className={`hidden md:block w-full bg-white border-4 ${palette.primary} p-6 shadow-md overflow-x-auto select-none`}>
+        <div className="min-w-[960px] flex gap-4">
+          
+          {/* 지면 좌측 패널 */}
+          <div className={`w-[260px] flex-shrink-0 border-2 ${palette.primary} p-3 flex flex-col gap-4 text-xs`}>
+            
+            <div className="border border-gray-400 p-1 bg-white">
+              <div className={`text-center font-bold border-b ${palette.cellBorder} pb-1 ${palette.solidText}`}>
+                시험지 명칭 기재 (성명)
+              </div>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="예: 기출 수학 모의고사"
+                className="w-full mt-1 border-0 focus:outline-hidden text-center text-xs font-bold bg-transparent"
+              />
+            </div>
+
+            <div className="border border-gray-400 p-1 bg-white">
+              <div className={`text-center font-bold border-b ${palette.cellBorder} pb-1 ${palette.solidText}`}>
+                교시 (차수)
+              </div>
+              <div className="flex justify-around items-center mt-2 text-[10px]">
+                {["1", "2", "3"].map((num) => (
+                  <label key={num} className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="desktop-period"
+                      checked={period === num}
+                      onChange={() => setPeriod(num)}
+                      className="cursor-pointer"
+                    />
+                    {num}교시
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="border border-gray-400 p-1 bg-white">
+              <div className={`text-center font-bold border-b ${palette.cellBorder} pb-1 ${palette.solidText}`}>
+                선택 과목 기재란 <span className="text-red-600 font-extrabold">*</span>
+              </div>
+              <input
+                type="text"
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                placeholder="정답 과목명 입력 (필수)"
+                className="w-full mt-1 border-b border-gray-100 focus:outline-hidden text-center text-xs font-bold bg-transparent text-gray-800"
+              />
+              <p className="text-[9px] text-red-500 text-center mt-1.5 font-semibold">* 과목 정보 기입 필수</p>
+            </div>
+
+            {mode === "create" && setQuestionCount && questionCount !== undefined && (
+              <div className="border border-gray-400 p-1 bg-white">
+                <div className={`text-center font-bold border-b ${palette.cellBorder} pb-1 ${palette.solidText}`}>
+                  설정 문항 수 (제한 없음)
+                </div>
+                <div className="flex items-center gap-1.5 mt-2 px-1">
+                  <span className="text-[10px] text-gray-500 font-bold shrink-0">문항 수:</span>
+                  <input
+                    type="number"
+                    value={questionCount}
+                    onChange={(e) => setQuestionCount(Math.max(1, Number(e.target.value)))}
+                    className="w-full border border-gray-300 text-center font-mono font-bold py-0.5 rounded text-xs bg-slate-50"
+                    min={1}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className={`border-2 border-dashed ${palette.primary} p-3 text-center bg-white mt-auto`}>
+              <p className={`text-[10px] font-bold ${palette.solidText}`}>
+                {mode === "create" ? "정답 데이터 저장" : isGraded ? "채점 완료 상태" : "작성 답안 채점"}
+              </p>
+              <button
+                type="button"
+                onClick={onAction}
+                className={`mt-3 w-14 h-14 rounded-full border-2 ${palette.primary} hover:bg-rose-50 flex flex-col items-center justify-center font-black text-[10px] transition cursor-pointer shadow-xs`}
+              >
+                <span>{mode === "create" ? "정답지" : "답안"}</span>
+                <span className={`text-[11px] font-extrabold ${palette.solidText}`}>
+                  {mode === "create" ? "저장" : "확인"}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* 지면 우측 답 마킹 그리드 */}
+          <div className="flex-1 flex gap-3">
+            {chunkedColumns.map((colAnswers, colIdx) => (
+              <div
+                key={colIdx}
+                className="w-[210px] shrink-0 border-2 bg-white flex flex-col overflow-hidden"
+                style={{ borderColor: palette.primary.split(" ")[0].replace("border-", "") }}
+              >
+                <div className={`${palette.fillBg} text-white text-center font-black text-xs py-1.5`}>
+                  {colAnswers[0].number} ~ {colAnswers[colAnswers.length - 1].number}
+                </div>
+
+                <div className="divide-y divide-gray-200 flex-1">
+                  {colAnswers.map((item) => {
+                    const userVal = userAnswers[item.number] ?? "";
+                    const isCorrect = userVal.trim() === item.answer.trim();
+
+                    return (
+                      <div
+                        key={item.number}
+                        className={`flex items-center justify-between p-1 text-xs gap-1.5 h-[34px] transition ${
+                          isGraded
+                            ? isCorrect
+                              ? "bg-emerald-50"
+                              : "bg-rose-50"
+                            : "bg-white hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex flex-col items-center justify-center w-8 text-[10px] shrink-0">
+                          <span className={`font-black ${palette.solidText}`}>{item.number}</span>
+                          {mode === "create" && onChangeKind && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextKind = item.kind === "choice" ? "short" : "choice";
+                                onChangeKind(item.number, nextKind);
+                              }}
+                              className="text-[8px] font-semibold bg-gray-100 hover:bg-gray-200 text-gray-600 px-0.5 rounded scale-90 cursor-pointer"
+                            >
+                              {item.kind === "choice" ? "객관" : "단답"}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex-1 flex items-center justify-center">
+                          {item.kind === "choice" ? (
+                            <div className="grid grid-cols-5 gap-0.5">
+                              {[1, 2, 3, 4, 5].map((val) => {
+                                const valStr = String(val);
+                                const isSelected = userVal === valStr;
+
+                                return (
+                                  <button
+                                    key={val}
+                                    type="button"
+                                    disabled={mode === "grading" && isGraded}
+                                    onClick={() => onChangeAnswer(item.number, isSelected ? "" : valStr)}
+                                    className={`w-5.5 h-5.5 rounded-full border flex items-center justify-center text-[9px] font-black transition cursor-pointer ${
+                                      isSelected
+                                        ? mode === "create"
+                                          ? "bg-black border-transparent text-white scale-105"
+                                          : `${palette.fillBg} border-transparent text-white`
+                                        : "border-gray-400 text-gray-700 hover:bg-slate-200"
+                                    }`}
+                                  >
+                                    {val}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <input
+                              type="text"
+                              value={userVal}
+                              disabled={mode === "grading" && isGraded}
+                              placeholder="정답"
+                              onChange={(e) => onChangeAnswer(item.number, e.target.value)}
+                              className="w-[110px] h-5.5 border border-gray-300 text-center font-mono font-bold text-[10px] focus:border-rose-500 focus:outline-hidden"
+                            />
+                          )}
+                        </div>
+
+                        <div className="w-3 text-center">
+                          {mode === "create" ? (
+                            userVal ? (
+                              <span className="text-emerald-600 font-bold text-[10px]">✓</span>
+                            ) : (
+                              <span className="text-gray-300 text-[10px]">?</span>
+                            )
+                          ) : isGraded ? (
+                            isCorrect ? (
+                              <span className="text-emerald-700 font-bold">O</span>
+                            ) : (
+                              <span className="text-rose-600 font-bold">X</span>
+                            )
+                          ) : (
+                            <span className="text-gray-300">-</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ────────────────────────────────────────────────────────
+         [레이아웃 B] 모바일 전용 한 문항씩 카드 집중 뷰 (Thumb-Optimized)
+         ──────────────────────────────────────────────────────── */}
+      <div className="flex md:hidden flex-col w-full gap-4 select-none">
+        
+        {/* 인적 입력 영역 롤업 */}
+        <div className="bg-white border-2 border-slate-700 p-4 space-y-3 shadow-xs">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="text-[10px] font-bold text-gray-500 block mb-0.5">시험지 이름(성명)</label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="시험명 입력"
+                className="w-full text-xs font-bold border border-gray-300 px-2 py-1 bg-slate-50 focus:bg-white focus:outline-hidden"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-bold text-gray-500 block mb-0.5">선택 과목 <span className="text-red-600">*</span></label>
+              <input
+                type="text"
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                placeholder="과목 기입 필수"
+                className="w-full text-xs font-bold border border-gray-300 px-2 py-1 bg-slate-50 focus:bg-white focus:outline-hidden"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-gray-200">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-gray-500 font-bold">마킹 완료도:</span>
+              <span className="text-xs font-black text-slate-800">{answeredCount} / {answersList.length}</span>
+            </div>
+            {mode === "create" && setQuestionCount && questionCount !== undefined && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] text-gray-500 font-bold">총 문제수:</span>
+                <input
+                  type="number"
+                  value={questionCount}
+                  onChange={(e) => setQuestionCount(Math.max(1, Number(e.target.value)))}
+                  className="w-14 border border-gray-300 text-center py-0.5 rounded text-xs bg-slate-50 font-bold"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 현재 집중 문항 마킹 카드 */}
+        {answersList.length > 0 && (
+          <div className={`border-3 ${palette.primary} bg-white p-6 shadow-sm rounded flex flex-col items-center justify-center relative min-h-[220px]`}>
+            
+            {/* 문항 헤더 */}
+            <div className="absolute top-3 left-4 flex items-center gap-2">
+              <span className={`text-sm font-black ${palette.solidText}`}>{answersList[mobileActiveIndex].number}번 문항</span>
+              {mode === "create" && onChangeKind && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const item = answersList[mobileActiveIndex];
+                    const nextKind = item.kind === "choice" ? "short" : "choice";
+                    onChangeKind(item.number, nextKind);
+                  }}
+                  className="text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-gray-600 px-1.5 py-0.5 rounded cursor-pointer"
+                >
+                  {answersList[mobileActiveIndex].kind === "choice" ? "객관식" : "단답형"} 스위치
+                </button>
+              )}
+            </div>
+
+            {/* 마킹 카드 알리미 뱃지 (채점 완료 모드일 때 큼직하게 표출) */}
+            {isGraded && mode === "grading" && (
+              <div className="absolute top-3 right-4 font-black">
+                {userAnswers[answersList[mobileActiveIndex].number]?.trim() === answersList[mobileActiveIndex].answer.trim() ? (
+                  <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300 text-xs">O 정답</span>
+                ) : (
+                  <span className="text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-300 text-xs">X 오답</span>
+                )}
+              </div>
+            )}
+
+            {/* 실제 타겟 기입 버튼 세트 */}
+            <div className="w-full flex justify-center py-6 mt-2">
+              {answersList[mobileActiveIndex].kind === "choice" ? (
+                <div className="flex gap-2.5">
+                  {[1, 2, 3, 4, 5].map((val) => {
+                    const valStr = String(val);
+                    const isSelected = (userAnswers[answersList[mobileActiveIndex].number] ?? "") === valStr;
+
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        disabled={mode === "grading" && isGraded}
+                        onClick={() => handleMobileSelection(answersList[mobileActiveIndex].number, isSelected ? "" : valStr)}
+                        className={`w-11 h-11 rounded-full border-2 flex items-center justify-center text-sm font-black transition cursor-pointer ${
+                          isSelected
+                            ? mode === "create"
+                              ? "bg-black border-transparent text-white scale-110 shadow-md"
+                              : `${palette.fillBg} border-transparent text-white scale-110 shadow-md`
+                            : "border-gray-400 text-gray-700 bg-slate-50 hover:bg-slate-100 active:bg-slate-200"
+                        }`}
+                      >
+                        {val}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="w-full max-w-xs">
+                  <input
+                    type="text"
+                    value={userAnswers[answersList[mobileActiveIndex].number] ?? ""}
+                    disabled={mode === "grading" && isGraded}
+                    placeholder="단답 정답 입력"
+                    onChange={(e) => onChangeAnswer(answersList[mobileActiveIndex].number, e.target.value)}
+                    className="w-full h-11 border-2 border-slate-400 text-center font-mono font-bold text-md focus:border-rose-500 focus:outline-hidden bg-slate-50"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* 좌우 이동 및 저장 단추 */}
+            <div className="w-full flex items-center justify-between border-t border-gray-100 pt-4 mt-auto">
+              <button
+                type="button"
+                disabled={mobileActiveIndex === 0}
+                onClick={() => setMobileActiveIndex((prev) => Math.max(0, prev - 1))}
+                className="text-xs font-bold bg-white text-gray-700 px-3 py-1.5 border border-gray-300 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer rounded"
+              >
+                &lt; 이전 문항
+              </button>
+              
+              <button
+                type="button"
+                onClick={onAction}
+                className={`text-xs font-black px-4 py-1.5 text-white ${palette.fillBg} cursor-pointer rounded`}
+              >
+                {mode === "create" ? "정답지 저장 💾" : isGraded ? "재채점 실행 🔄" : "즉시 채점 📝"}
+              </button>
+
+              <button
+                type="button"
+                disabled={mobileActiveIndex === answersList.length - 1}
+                onClick={() => setMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1))}
+                className="text-xs font-bold bg-white text-gray-700 px-3 py-1.5 border border-gray-300 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer rounded"
+              >
+                다음 문항 &gt;
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 하단 미니맵 네비게이터 (바둑판식 20개 행렬 이동판) */}
+        <div className="bg-white border border-[#cfd7cc] p-4">
+          <p className="text-[10px] font-bold text-gray-500 mb-2.5">OMR 미니맵 (터치 시 빠른 슬롯 이동)</p>
+          <div className="grid grid-cols-10 gap-1.5 max-h-[140px] overflow-y-auto pr-1">
+            {answersList.map((item, idx) => {
+              const val = userAnswers[item.number] ?? "";
+              const isFilled = val.trim() !== "";
+              const isCorrect = val.trim() === item.answer.trim();
+              const isCurrent = mobileActiveIndex === idx;
+
+              return (
+                <button
+                  key={item.number}
+                  type="button"
+                  onClick={() => setMobileActiveIndex(idx)}
+                  className={`aspect-square text-[9px] font-bold border transition flex items-center justify-center rounded-sm cursor-pointer ${
+                    isCurrent
+                      ? "ring-2 ring-slate-800 ring-offset-1 font-black"
+                      : ""
+                  } ${
+                    isGraded && mode === "grading"
+                      ? isCorrect
+                        ? "bg-emerald-600 border-transparent text-white"
+                        : "bg-rose-500 border-transparent text-white"
+                      : isFilled
+                      ? "bg-slate-700 border-transparent text-white"
+                      : "border-gray-300 text-gray-600 bg-slate-50"
+                  }`}
+                >
+                  {item.number}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+  );
+}
