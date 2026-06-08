@@ -173,7 +173,7 @@ export default function DashboardPage() {
       <div
         key={sheet.id}
         onClick={() => router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
-        className="cursor-pointer border-b border-[#edf0ec] px-3 py-3 transition last:border-b-0 hover:bg-[#fbfcfa] group"
+        className="cursor-pointer border-b border-[#edf0ec] px-3 py-3.5 transition last:border-b-0 hover:bg-[#fbfcfa] group"
       >
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="min-w-0">
@@ -201,14 +201,14 @@ export default function DashboardPage() {
           <p className="text-right text-[10px] font-bold text-[#667067]">{progressRate}%</p>
         </div>
 
-        <div className="mt-2 grid grid-cols-3 gap-1.5">
+        <div className="mt-3 grid grid-cols-3 gap-2">
           <button
             type="button"
             onClick={(event) => {
               event.stopPropagation();
               router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`);
             }}
-            className="h-8 border border-[#214832] bg-[#eef6e9] px-2 text-[11px] font-bold text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
+            className="h-11 border border-[#214832] bg-[#eef6e9] px-2 text-xs font-bold text-[#214832] hover:bg-[#dff3e2] cursor-pointer md:h-8 md:text-[11px]"
           >
             열기
           </button>
@@ -218,7 +218,7 @@ export default function DashboardPage() {
               event.stopPropagation();
               router.push(`/edit/${sheet.id}`);
             }}
-            className="h-8 border border-[#cfd7cc] bg-[#f8fafc] px-2 text-[11px] font-bold text-[#1e293b] hover:bg-white cursor-pointer"
+            className="h-11 border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold text-[#1e293b] hover:bg-white cursor-pointer md:h-8 md:text-[11px]"
           >
             수정
           </button>
@@ -226,7 +226,7 @@ export default function DashboardPage() {
             type="button"
             onClick={(event) => handleDelete(sheet.id as number, event)}
             disabled={deletingSheetId === sheet.id}
-            className="h-8 px-2 text-[11px] font-bold text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50"
+            className="h-11 px-2 text-xs font-bold text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:text-[11px]"
           >
             {deletingSheetId === sheet.id ? "삭제 중" : "삭제"}
           </button>
@@ -268,16 +268,16 @@ export default function DashboardPage() {
     <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
       {/* 대시보드 헤더 */}
       <header className="border-b border-[#d9ded4] bg-white">
-        <div className="mx-auto max-w-7xl px-5 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-lg font-black text-[#101612]">비답 대시보드</span>
-            <span className="text-[10px] bg-[#eef6e9] text-[#214832] font-black px-2 py-0.5 rounded">DIDAP DASHBOARD</span>
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-5 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-base font-black text-[#101612] sm:text-lg">비답 대시보드</span>
+            <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">DIDAP DASHBOARD</span>
           </div>
-          <div className="flex items-center gap-4 text-xs">
+          <div className="flex shrink-0 items-center gap-3 text-xs">
             <span className="font-semibold text-[#566158] hidden sm:inline">{user?.email || "체험 모드 회원"}</span>
             <button
               onClick={handleLogout}
-              className="px-2.5 py-1.5 border border-[#cfd7cc] bg-white hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
+              className="h-10 border border-[#cfd7cc] bg-white px-3 font-bold transition hover:bg-red-50 hover:text-red-600 cursor-pointer sm:h-auto sm:px-2.5 sm:py-1.5"
             >
               로그아웃
             </button>
@@ -285,10 +285,10 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <section className="mx-auto max-w-7xl px-5 py-5">
-        <div className="grid gap-4">
+      <section className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
+        <div className="grid gap-3 sm:gap-4">
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_360px]">
-            <div className="border border-[#cfd7cc] bg-white p-4 shadow-xs">
+            <div className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <h2 className="text-base font-black text-[#101612]">새 정답지 구성</h2>
@@ -299,7 +299,7 @@ export default function DashboardPage() {
                 <div className="grid gap-2 sm:grid-cols-2 lg:w-[520px]">
                   <button
                     onClick={() => router.push("/create-ocr")}
-                    className="border border-[#214832] bg-[#fdfefe] px-4 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer"
+                    className="min-h-14 border border-[#214832] bg-[#fdfefe] px-4 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer"
                   >
                     <span className="text-xs font-black text-[#214832]">OCR 촬영 스캔</span>
                     <p className="mt-1 text-[11px] font-semibold text-[#526058]">사진에서 정답 번호 추출</p>
@@ -307,7 +307,7 @@ export default function DashboardPage() {
 
                   <button
                     onClick={() => router.push("/create-manual")}
-                    className="border border-[#cfd7cc] bg-white px-4 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
+                    className="min-h-14 border border-[#cfd7cc] bg-white px-4 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
                   >
                     <span className="text-xs font-black text-[#101612]">수동 OMR 기입</span>
                     <p className="mt-1 text-[11px] font-semibold text-[#566158]">문제집/모의고사/시험지 생성</p>
@@ -323,15 +323,23 @@ export default function DashboardPage() {
                 ["대기", dashboardCounts.new],
                 ["완료", dashboardCounts.done],
               ].map(([label, count]) => (
-                <div key={label} className="border-r border-[#dfe4dc] px-3 py-3 text-center last:border-r-0">
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    const nextFilter = label === "진행중" ? "active" : label === "대기" ? "new" : label === "완료" ? "done" : "all";
+                    setStatusFilter(nextFilter as StatusFilter);
+                  }}
+                  className="border-r border-[#dfe4dc] px-2 py-3 text-center last:border-r-0 hover:bg-[#fbfcfa] cursor-pointer sm:px-3"
+                >
                   <p className="text-lg font-black text-[#101612]">{count}</p>
                   <p className="mt-0.5 text-[10px] font-black text-[#667067]">{label}</p>
-                </div>
+                </button>
               ))}
             </div>
           </div>
 
-          <div className="border border-[#cfd7cc] bg-white p-4 shadow-xs">
+          <div className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
             <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-3 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 className="text-base font-black text-[#101612]">내 저장 정답지</h2>
@@ -348,14 +356,14 @@ export default function DashboardPage() {
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
                     placeholder="문제 검색: 제목, 과목, 유형"
-                    className="h-9 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-bold text-[#101612] outline-hidden placeholder:text-[#8a948c] focus:border-[#214832]"
+                    className="h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold text-[#101612] outline-hidden placeholder:text-sm placeholder:text-[#8a948c] focus:border-[#214832] sm:h-9 sm:text-xs"
                   />
                 </label>
 
                 <select
                   value={statusFilter}
                   onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
-                  className="h-9 border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-black text-[#101612] outline-hidden focus:border-[#214832]"
+                  className="h-12 border border-[#cfd7cc] bg-[#f8fafc] px-3 text-sm font-black text-[#101612] outline-hidden focus:border-[#214832] sm:h-9 sm:text-xs"
                   aria-label="상태 필터"
                 >
                   <option value="all">상태 전체</option>
@@ -367,7 +375,7 @@ export default function DashboardPage() {
                 <select
                   value={purposeFilter}
                   onChange={(event) => setPurposeFilter(event.target.value as PurposeFilter)}
-                  className="h-9 border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-black text-[#101612] outline-hidden focus:border-[#214832]"
+                  className="h-12 border border-[#cfd7cc] bg-[#f8fafc] px-3 text-sm font-black text-[#101612] outline-hidden focus:border-[#214832] sm:h-9 sm:text-xs"
                   aria-label="유형 필터"
                 >
                   <option value="all">유형 전체</option>
@@ -378,7 +386,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="mt-3 flex flex-wrap gap-1.5">
+            <div className="mt-3 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
               {[
                 ["all", "전체", dashboardCounts.all],
                 ["active", "풀고있는 문제", dashboardCounts.active],
@@ -389,7 +397,7 @@ export default function DashboardPage() {
                   key={value}
                   type="button"
                   onClick={() => setStatusFilter(value as StatusFilter)}
-                  className={`border px-3 py-1.5 text-[11px] font-black transition cursor-pointer ${
+                  className={`h-10 shrink-0 border px-3 text-xs font-black transition cursor-pointer sm:h-auto sm:py-1.5 sm:text-[11px] ${
                     statusFilter === value
                       ? "border-[#214832] bg-[#214832] text-white"
                       : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
@@ -400,7 +408,7 @@ export default function DashboardPage() {
               ))}
             </div>
 
-            <div className="mt-3 grid max-h-[calc(100vh-285px)] gap-3 overflow-y-auto pr-1 xl:grid-cols-3">
+            <div className="mt-3 grid gap-3 md:max-h-[calc(100vh-285px)] md:overflow-y-auto md:pr-1 xl:grid-cols-3">
               {loadingSheets ? (
                 <p className="col-span-full py-8 text-center text-xs text-[#566158]">로컬 클라이언트 통신 중...</p>
               ) : mySheets.length === 0 ? (

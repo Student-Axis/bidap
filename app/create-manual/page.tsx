@@ -252,7 +252,7 @@ export default function CreateManualPage() {
   if (loading) return null;
 
   return (
-    <main className="min-h-screen bg-[#f1f2ec] p-4 lg:p-8 flex flex-col items-center">
+    <main className="min-h-screen bg-[#f1f2ec] p-3 lg:p-8 flex flex-col items-center">
       {saving && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#f7f8f4]/90">
           <div className="flex flex-col items-center gap-4">
@@ -261,20 +261,20 @@ export default function CreateManualPage() {
           </div>
         </div>
       )}
-      <div className="w-full max-w-7xl mb-4 bg-white border border-[#cfd7cc] p-4 flex items-center justify-between shadow-xs">
-        <div>
+      <div className="w-full max-w-7xl mb-3 bg-white border border-[#cfd7cc] p-3 flex items-center justify-between gap-3 shadow-xs lg:p-4">
+        <div className="min-w-0">
           <h2 className="text-md font-black text-[#101612]">✍️ 수동 OMR 정답 마킹 설정</h2>
-          <p className="text-xs text-[#566158] mt-0.5">선택 과목 란을 필수로 입력해 주셔야 최종 정답지 저장이 허용됩니다.</p>
+          <p className="mt-0.5 hidden text-xs text-[#566158] sm:block">선택 과목 란을 필수로 입력해 주셔야 최종 정답지 저장이 허용됩니다.</p>
         </div>
         <button
           onClick={() => router.push("/")}
-          className="text-xs font-semibold text-gray-600 border border-gray-300 bg-white px-3 py-1.5 hover:bg-gray-50 cursor-pointer"
+          className="h-10 shrink-0 border border-gray-300 bg-white px-3 text-xs font-semibold text-gray-600 hover:bg-gray-50 cursor-pointer"
         >
           대시보드로 가기
         </button>
       </div>
 
-      <div className="mb-4 grid w-full max-w-7xl gap-3 border border-[#cfd7cc] bg-white p-4 shadow-xs sm:grid-cols-[1fr_1fr]">
+      <div className="mb-3 grid w-full max-w-7xl gap-3 border border-[#cfd7cc] bg-white p-3 shadow-xs sm:grid-cols-[1fr_1fr] lg:p-4">
         <div>
           <p className="text-xs font-black text-[#566158]">정답지 용도</p>
           <div className="mt-2 grid grid-cols-3 gap-2">
@@ -287,7 +287,7 @@ export default function CreateManualPage() {
                 key={value}
                 type="button"
                 onClick={() => handlePurposeChange(value as SheetPurpose)}
-                className={`h-10 border text-xs font-black transition ${
+                className={`h-12 border text-xs font-black transition sm:h-10 ${
                   purpose === value
                     ? "border-[#214832] bg-[#214832] text-white"
                     : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
@@ -305,7 +305,7 @@ export default function CreateManualPage() {
             <select
               value={mockSubject}
               onChange={(event) => handleMockSubjectChange(event.target.value as MockSubject)}
-              className="mt-2 h-10 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-black text-[#1e293b] focus:outline-hidden"
+              className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-sm font-black text-[#1e293b] focus:outline-hidden sm:h-10 sm:text-xs"
             >
               {MOCK_SUBJECTS.map((item) => (
                 <option key={item.value} value={item.value}>
@@ -328,7 +328,7 @@ export default function CreateManualPage() {
             <select
               value={examPointMode}
               onChange={(event) => applyExamPointMode(event.target.value as ExamPointMode)}
-              className="mt-2 h-10 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-black text-[#1e293b] focus:outline-hidden"
+              className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-sm font-black text-[#1e293b] focus:outline-hidden sm:h-10 sm:text-xs"
             >
               {Object.entries(EXAM_POINT_MODE_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -337,11 +337,11 @@ export default function CreateManualPage() {
               ))}
             </select>
             {examPointMode === "custom" && (
-              <div className="mt-3 grid max-h-32 grid-cols-5 gap-2 overflow-y-auto pr-1 sm:grid-cols-6 lg:grid-cols-8">
+              <div className="mt-3 grid max-h-40 grid-cols-3 gap-2 overflow-y-auto pr-1 sm:max-h-32 sm:grid-cols-6 lg:grid-cols-8">
                 {manualAnswers.map((item) => (
                   <label
                     key={item.number}
-                    className="grid grid-cols-[1fr_42px] items-center gap-1 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1"
+                    className="grid grid-cols-[1fr_48px] items-center gap-1 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1"
                   >
                     <span className="font-mono text-[11px] font-black text-[#566158]">
                       {item.number}
@@ -351,7 +351,7 @@ export default function CreateManualPage() {
                       min={0}
                       value={examScorePoints[item.number] ?? 1}
                       onChange={(event) => updateExamScorePoint(item.number, Number(event.target.value))}
-                      className="h-7 w-full border border-[#cbd5e1] bg-white text-center text-xs font-black focus:outline-hidden"
+                      className="h-9 w-full border border-[#cbd5e1] bg-white text-center text-sm font-black focus:outline-hidden sm:h-7 sm:text-xs"
                       aria-label={`${item.number}번 배점`}
                     />
                   </label>

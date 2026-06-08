@@ -376,11 +376,11 @@ export default function OmrLayout({
       {/* ────────────────────────────────────────────────────────
          [레이아웃 B] 모바일 전용 한 문항씩 카드 집중 뷰 (Thumb-Optimized)
          ──────────────────────────────────────────────────────── */}
-      <div className="flex md:hidden flex-col w-full gap-4 select-none">
+      <div className="flex md:hidden flex-col w-full gap-3 pb-20 select-none">
         
         {/* 인적 입력 영역 롤업 */}
-        <div className="bg-white border-2 border-slate-700 p-4 space-y-3 shadow-xs">
-          <div className="grid grid-cols-2 gap-2">
+        <div className="bg-white border-2 border-slate-700 p-3 space-y-3 shadow-xs">
+          <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
             <div>
               <label className="text-[10px] font-bold text-gray-500 block mb-0.5">시험지 이름(성명)</label>
               <input
@@ -388,7 +388,7 @@ export default function OmrLayout({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="시험명 입력"
-                className="w-full text-xs font-bold border border-gray-300 px-2 py-1 bg-slate-50 focus:bg-white focus:outline-hidden"
+                className="h-11 w-full border border-gray-300 bg-slate-50 px-3 text-base font-bold focus:bg-white focus:outline-hidden min-[380px]:text-sm"
               />
             </div>
             <div>
@@ -398,12 +398,12 @@ export default function OmrLayout({
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="과목 기입 필수"
-                className="w-full text-xs font-bold border border-gray-300 px-2 py-1 bg-slate-50 focus:bg-white focus:outline-hidden"
+                className="h-11 w-full border border-gray-300 bg-slate-50 px-3 text-base font-bold focus:bg-white focus:outline-hidden min-[380px]:text-sm"
               />
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-2 border-t border-gray-200">
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200">
             <div className="flex items-center gap-2">
               <span className="text-[10px] text-gray-500 font-bold">마킹 완료도:</span>
               <span className="text-xs font-black text-slate-800">{answeredCount} / {answersList.length}</span>
@@ -415,7 +415,7 @@ export default function OmrLayout({
                   type="number"
                   value={questionCount}
                   onChange={(e) => setQuestionCount(Math.max(1, Number(e.target.value)))}
-                  className="w-14 border border-gray-300 text-center py-0.5 rounded text-xs bg-slate-50 font-bold"
+                  className="h-10 w-16 border border-gray-300 bg-slate-50 text-center text-base font-bold"
                 />
               </div>
             )}
@@ -424,11 +424,11 @@ export default function OmrLayout({
 
         {/* 현재 집중 문항 마킹 카드 */}
         {answersList.length > 0 && (
-          <div className={`border-3 ${palette.primary} bg-white p-6 shadow-sm rounded flex flex-col items-center justify-center relative min-h-[220px]`}>
+          <div className={`border-3 ${palette.primary} bg-white p-4 shadow-sm flex flex-col items-center justify-center relative min-h-[260px]`}>
             
             {/* 문항 헤더 */}
-            <div className="absolute top-3 left-4 flex items-center gap-2">
-              <span className={`text-sm font-black ${palette.solidText}`}>{answersList[activeIndex].number}번 문항</span>
+            <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+              <span className={`text-base font-black ${palette.solidText}`}>{answersList[activeIndex].number}번 문항</span>
               {mode === "create" && onChangeKind && (
                 <button
                   type="button"
@@ -437,7 +437,7 @@ export default function OmrLayout({
                     const nextKind = item.kind === "choice" ? "short" : "choice";
                     onChangeKind(item.number, nextKind);
                   }}
-                  className="text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-gray-600 px-1.5 py-0.5 rounded cursor-pointer"
+                  className="h-9 shrink-0 bg-slate-100 px-3 text-xs font-bold text-gray-700 hover:bg-slate-200 cursor-pointer"
                 >
                   {answersList[activeIndex].kind === "choice" ? "객관식" : "단답형"} 스위치
                 </button>
@@ -446,7 +446,7 @@ export default function OmrLayout({
 
             {/* 마킹 카드 알리미 뱃지 (채점 완료 모드일 때 큼직하게 표출) */}
             {isGraded && mode === "grading" && (
-              <div className="absolute top-3 right-4 font-black">
+              <div className="absolute top-12 right-3 font-black">
                 {userAnswers[answersList[activeIndex].number]?.trim() === answersList[activeIndex].answer.trim() ? (
                   <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300 text-xs">O 정답</span>
                 ) : (
@@ -456,9 +456,9 @@ export default function OmrLayout({
             )}
 
             {/* 실제 타겟 기입 버튼 세트 */}
-            <div className="w-full flex justify-center py-6 mt-2">
+            <div className="w-full flex justify-center py-8 mt-8">
               {answersList[activeIndex].kind === "choice" ? (
-                <div className="flex gap-2.5">
+                <div className="grid w-full grid-cols-5 gap-2">
                   {[1, 2, 3, 4, 5].map((val) => {
                     const valStr = String(val);
                     const isSelected = (userAnswers[answersList[activeIndex].number] ?? "") === valStr;
@@ -469,7 +469,7 @@ export default function OmrLayout({
                         type="button"
                         disabled={mode === "grading" && isGraded}
                         onClick={() => handleMobileSelection(answersList[activeIndex].number, isSelected ? "" : valStr)}
-                        className={`w-11 h-11 rounded-full border-2 flex items-center justify-center text-sm font-black transition cursor-pointer ${
+                        className={`h-14 border-2 flex items-center justify-center text-lg font-black transition cursor-pointer ${
                           isSelected
                             ? mode === "create"
                               ? "bg-black border-transparent text-white scale-110 shadow-md"
@@ -490,19 +490,19 @@ export default function OmrLayout({
                     disabled={mode === "grading" && isGraded}
                     placeholder="단답 정답 입력"
                     onChange={(e) => onChangeAnswer(answersList[activeIndex].number, e.target.value)}
-                    className="w-full h-11 border-2 border-slate-400 text-center font-mono font-bold text-md focus:border-rose-500 focus:outline-hidden bg-slate-50"
+                    className="h-14 w-full border-2 border-slate-400 bg-slate-50 text-center font-mono text-lg font-bold focus:border-rose-500 focus:outline-hidden"
                   />
                 </div>
               )}
             </div>
 
             {/* 좌우 이동 및 저장 단추 */}
-            <div className="w-full flex items-center justify-between border-t border-gray-100 pt-4 mt-auto">
+            <div className="sticky bottom-3 z-20 mt-auto grid w-full grid-cols-[1fr_1.25fr_1fr] gap-2 border border-gray-200 bg-white p-2 shadow-lg">
               <button
                 type="button"
                 disabled={activeIndex === 0}
                 onClick={() => setMobileActiveIndex((prev) => Math.max(0, prev - 1))}
-                className="text-xs font-bold bg-white text-gray-700 px-3 py-1.5 border border-gray-300 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer rounded"
+                className="h-11 border border-gray-300 bg-white px-2 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
               >
                 &lt; 이전 문항
               </button>
@@ -510,7 +510,7 @@ export default function OmrLayout({
               <button
                 type="button"
                 onClick={onAction}
-                className={`text-xs font-black px-4 py-1.5 text-white ${palette.fillBg} cursor-pointer rounded`}
+                className={`h-11 px-2 text-xs font-black text-white ${palette.fillBg} cursor-pointer`}
               >
                 {mode === "create" ? "정답지 저장 💾" : isGraded ? "재채점 실행 🔄" : "즉시 채점 📝"}
               </button>
@@ -519,7 +519,7 @@ export default function OmrLayout({
                 type="button"
                 disabled={activeIndex === answersList.length - 1}
                 onClick={() => setMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1))}
-                className="text-xs font-bold bg-white text-gray-700 px-3 py-1.5 border border-gray-300 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer rounded"
+                className="h-11 border border-gray-300 bg-white px-2 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
               >
                 다음 문항 &gt;
               </button>
@@ -530,7 +530,7 @@ export default function OmrLayout({
         {/* 하단 미니맵 네비게이터 (바둑판식 20개 행렬 이동판) */}
         <div className="bg-white border border-[#cfd7cc] p-4">
           <p className="text-[10px] font-bold text-gray-500 mb-2.5">OMR 미니맵 (터치 시 빠른 슬롯 이동)</p>
-          <div className="grid grid-cols-10 gap-1.5 max-h-[140px] overflow-y-auto pr-1">
+          <div className="grid grid-cols-8 gap-2 max-h-[190px] overflow-y-auto pr-1 min-[420px]:grid-cols-10">
             {answersList.map((item, idx) => {
               const val = userAnswers[item.number] ?? "";
               const isFilled = val.trim() !== "";
@@ -542,7 +542,7 @@ export default function OmrLayout({
                   key={item.number}
                   type="button"
                   onClick={() => setMobileActiveIndex(idx)}
-                  className={`aspect-square text-[9px] font-bold border transition flex items-center justify-center rounded-sm cursor-pointer ${
+                  className={`aspect-square min-h-9 text-[10px] font-bold border transition flex items-center justify-center cursor-pointer ${
                     isCurrent
                       ? "ring-2 ring-slate-800 ring-offset-1 font-black"
                       : ""

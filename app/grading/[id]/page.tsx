@@ -426,17 +426,17 @@ export default function GradingPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f1f2ec] p-4 lg:p-8 flex flex-col items-center">
+    <main className="min-h-screen bg-[#f1f2ec] p-3 lg:p-8 flex flex-col items-center">
       {/* 상단 가이드 제어 바 */}
-      <div className="w-full max-w-7xl mb-4 bg-white border border-[#cfd7cc] p-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-xs">
-        <div>
+      <div className="w-full max-w-7xl mb-3 bg-white border border-[#cfd7cc] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs lg:p-4">
+        <div className="w-full min-w-0 sm:w-auto">
           <span className="text-xs font-bold text-[#566158]">학습 과목명: {examineeSubject}</span>
-          <h2 className="text-lg font-black text-[#101612]">{activeSheet.title} ({answersList.length}문항)</h2>
+          <h2 className="truncate text-base font-black text-[#101612] sm:text-lg">{activeSheet.title} ({answersList.length}문항)</h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <div className="flex border border-[#cfd7cc] bg-[#f8fafc] p-1">
-            <span className="bg-[#214832] px-3 py-1.5 text-xs font-bold text-white">
+            <span className="flex h-10 w-full items-center justify-center bg-[#214832] px-3 text-xs font-bold text-white sm:h-auto sm:py-1.5">
               {allowedMode === "workbook"
                 ? "문제집"
                 : allowedMode === "mock"
@@ -451,7 +451,7 @@ export default function GradingPage() {
                 setIsGraded(true);
                 void syncProgress(userAnswers, true);
               }}
-              className="px-4 py-2 bg-[#214832] text-white text-xs font-bold hover:bg-[#153021] cursor-pointer"
+              className="h-11 bg-[#214832] px-3 text-xs font-bold text-white hover:bg-[#153021] cursor-pointer sm:h-auto sm:px-4 sm:py-2"
             >
               마킹 답안 채점 수행
             </button>
@@ -462,7 +462,7 @@ export default function GradingPage() {
                   setIsGraded(false);
                   void syncProgress(userAnswers, false);
                 }}
-                className="px-4 py-2 bg-gray-800 text-white text-xs font-bold hover:bg-gray-700 cursor-pointer"
+                className="h-11 bg-gray-800 px-3 text-xs font-bold text-white hover:bg-gray-700 cursor-pointer sm:h-auto sm:px-4 sm:py-2"
               >
                 마킹 답안 이어서 수정
               </button>
@@ -480,7 +480,7 @@ export default function GradingPage() {
                     setIsGraded(false);
                     void syncProgress(updated, false);
                   }}
-                  className="px-4 py-2 bg-white border border-rose-500 text-rose-600 text-xs font-bold hover:bg-rose-50 cursor-pointer"
+                  className="col-span-2 h-11 border border-rose-500 bg-white px-3 text-xs font-bold text-rose-600 hover:bg-rose-50 cursor-pointer sm:col-span-auto sm:h-auto sm:px-4 sm:py-2"
                 >
                   오답 마킹 지우고 다시 시도
                 </button>
@@ -490,7 +490,7 @@ export default function GradingPage() {
 
           <button
             onClick={() => router.push("/")}
-            className="px-4 py-2 bg-white border border-gray-300 text-gray-700 text-xs font-bold hover:bg-gray-50 cursor-pointer"
+            className="h-11 border border-gray-300 bg-white px-3 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer sm:h-auto sm:px-4 sm:py-2"
           >
             대시보드 복귀
           </button>
@@ -498,7 +498,7 @@ export default function GradingPage() {
       </div>
 
       {studyMode !== "workbook" && (
-        <section className="w-full max-w-7xl mb-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+        <section className="w-full max-w-7xl mb-3 grid gap-3 lg:mb-4 lg:grid-cols-[320px_minmax(0,1fr)]">
           <div className="bg-white border border-[#cfd7cc] p-4 shadow-xs">
             <p className="text-xs font-bold text-[#566158]">
               {studyMode === "mock" ? "모의고사 자동 점수" : "시험지 선택 배점 점수"}
@@ -522,7 +522,7 @@ export default function GradingPage() {
                 <select
                   value={scorePreset}
                   onChange={(event) => applyScorePreset(event.target.value as ScorePreset)}
-                  className="mt-1 h-9 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold text-[#1e293b] focus:outline-hidden"
+                  className="mt-1 h-11 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-sm font-bold text-[#1e293b] focus:outline-hidden sm:h-9 sm:text-xs"
                 >
                   {Object.entries(SCORE_PRESET_LABELS).map(([value, label]) => (
                     <option key={value} value={value}>
@@ -539,7 +539,7 @@ export default function GradingPage() {
                 <select
                   value={examPointMode}
                   onChange={(event) => applyExamPointMode(event.target.value as ExamPointMode)}
-                  className="mt-1 h-9 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold text-[#1e293b] focus:outline-hidden"
+                  className="mt-1 h-11 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-sm font-bold text-[#1e293b] focus:outline-hidden sm:h-9 sm:text-xs"
                 >
                   {Object.entries(EXAM_POINT_MODE_LABELS).map(([value, label]) => (
                     <option key={value} value={value}>
@@ -565,11 +565,11 @@ export default function GradingPage() {
                 총점 {scoreStats.perfect}점
               </span>
             </div>
-            <div className="mt-3 grid max-h-32 grid-cols-5 gap-2 overflow-y-auto pr-1 sm:grid-cols-8 lg:grid-cols-10">
+            <div className="mt-3 grid max-h-40 grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-8 lg:max-h-32 lg:grid-cols-10">
               {answersList.map((item) => (
                 <label
                   key={item.number}
-                  className="grid grid-cols-[1fr_42px] items-center gap-1 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1"
+                  className="grid grid-cols-[1fr_48px] items-center gap-1 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1"
                 >
                   <span className="font-mono text-[11px] font-black text-[#566158]">
                     {item.number}
@@ -580,7 +580,7 @@ export default function GradingPage() {
                     value={scorePoints[item.number] ?? 0}
                     onChange={(event) => updateScorePoint(item.number, Number(event.target.value))}
                     disabled={studyMode === "mock"}
-                    className="h-7 w-full border border-[#cbd5e1] bg-white text-center text-xs font-black focus:outline-hidden"
+                    className="h-9 w-full border border-[#cbd5e1] bg-white text-center text-sm font-black focus:outline-hidden sm:h-7 sm:text-xs"
                     aria-label={`${item.number}번 배점`}
                   />
                 </label>
