@@ -6,3 +6,5 @@ git pull origin deploy
 
 git merge main
 git push origin deploy
+
+git checkout main
