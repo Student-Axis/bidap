@@ -1,0 +1,22 @@
+<svg width="100%" viewBox="0 0 680 160" role="img" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="boxGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#9ca3c4;stop-opacity:1"/>
+      <stop offset="100%" style="stop-color:#a8d5b0;stop-opacity:1"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="160" y="40" width="340" height="72" rx="18"
+        fill="#f0f1f5" stroke="url(#boxGrad)" stroke-width="2"/>
+
+  <circle cx="240" cy="76" r="10" fill="#9098b8"/>
+  <circle cx="278" cy="76" r="10" fill="#9098b8"/>
+  <circle cx="316" cy="76" r="10" fill="#9098b8"/>
+  <circle cx="354" cy="76" r="10" fill="#9098b8"/>
+
+  <ellipse cx="435" cy="76" rx="32" ry="32" fill="#4caf6a" opacity="0.15"/>
+
+  <polyline points="416,76 428,90 456,60"
+            fill="none" stroke="#3da85a" stroke-width="9"
+            stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
