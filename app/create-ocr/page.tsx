@@ -123,7 +123,7 @@ export default function CreateOcrPage() {
         <div className="mb-6 flex items-center justify-between">
           <h2 className="text-xl font-bold">📷 정답 지면 OCR 인식</h2>
           <button
-            onClick={() => router.push("/dashboard")}
+            onClick={() => router.push("/")}
             className="text-xs font-semibold text-[#566158] border border-[#cfd7cc] bg-white px-3 py-1.5 hover:bg-[#f1f4ef] cursor-pointer"
           >
             대시보드로 가기

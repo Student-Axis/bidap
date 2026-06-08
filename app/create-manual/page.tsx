@@ -24,6 +24,28 @@ const BLACK_OMR_THEME = {
   cellBorder: "border-[#cbd5e1]"               // 연한 구분선
 };
 
+function buildManualAnswers(count: number, previous: ExtractedAnswer[] = []) {
+  const safeCount = Math.max(1, count);
+  const nextList: ExtractedAnswer[] = [];
+
+  for (let i = 1; i <= safeCount; i++) {
+    const exist = previous.find((item) => item.number === i);
+    if (exist) {
+      nextList.push(exist);
+    } else {
+      nextList.push({
+        number: i,
+        answer: "",
+        kind: "choice",
+        confidence: 100,
+        column: Math.ceil(i / 20),
+      });
+    }
+  }
+
+  return nextList;
+}
+
 export default function CreateManualPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -31,7 +53,7 @@ export default function CreateManualPage() {
 
   const [manualTitle, setManualTitle] = useState("");
   const [manualCount, setManualCount] = useState(40);
-  const [manualAnswers, setManualAnswers] = useState<ExtractedAnswer[]>([]);
+  const [manualAnswers, setManualAnswers] = useState<ExtractedAnswer[]>(() => buildManualAnswers(40));
   const [period, setPeriod] = useState("1");
   const [subject, setSubject] = useState("");
 
@@ -47,27 +69,11 @@ export default function CreateManualPage() {
     return () => unsubscribe();
   }, [router]);
 
-  useEffect(() => {
-    const count = Math.max(1, manualCount);
-    setManualAnswers((prev) => {
-      const newList: ExtractedAnswer[] = [];
-      for (let i = 1; i <= count; i++) {
-        const exist = prev.find((item) => item.number === i);
-        if (exist) {
-          newList.push(exist);
-        } else {
-          newList.push({
-            number: i,
-            answer: "",
-            kind: "choice",
-            confidence: 100,
-            column: Math.ceil(i / 20),
-          });
-        }
-      }
-      return newList;
-    });
-  }, [manualCount]);
+  const handleQuestionCountChange = (count: number) => {
+    const nextCount = Math.max(1, count);
+    setManualCount(nextCount);
+    setManualAnswers((prev) => buildManualAnswers(nextCount, prev));
+  };
 
   const userAnswersMap = useMemo(() => {
     const map: Record<string | number, string> = {};
@@ -137,7 +143,7 @@ export default function CreateManualPage() {
         subject={subject}
         setSubject={setSubject}
         questionCount={manualCount}
-        setQuestionCount={setManualCount}
+        setQuestionCount={handleQuestionCountChange}
         answersList={manualAnswers}
         userAnswers={userAnswersMap}
         onChangeAnswer={(num, val) => {

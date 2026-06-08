@@ -4,6 +4,14 @@ import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
 
+type StoredAnswer = {
+  number: number;
+  answer: string;
+  kind: "choice" | "short";
+  confidence: number;
+  column: number;
+};
+
 function getDb() {
   if (!databaseUrl) {
     throw new Error("DATABASE_URL 환경 변수가 유실되었습니다. .env.local을 검수하세요.");
@@ -73,7 +81,7 @@ export async function saveAnswerSheet(data: {
   title: string;
   pageLabel: string;
   columns: number;
-  answers: any[];
+  answers: StoredAnswer[];
   warnings: string[];
   ocrText?: string;
   userId: string;

@@ -1,16 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { getUserSheets, deleteAnswerSheet } from "@/app/actions";
 
+type ExtractedAnswer = {
+  number: number;
+  answer: string;
+  kind: "choice" | "short";
+  confidence: number;
+  column: number;
+};
+
 type ScanResult = {
   id?: number;
   title: string;
   pageLabel: string;
-  answers: any[];
+  answers: ExtractedAnswer[];
 };
 
 export default function DashboardPage() {
@@ -19,6 +27,18 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [mySheets, setMySheets] = useState<ScanResult[]>([]);
   const [loadingSheets, setLoadingSheets] = useState(false);
+
+  const loadUserSheets = useCallback(async (uid: string) => {
+    setLoadingSheets(true);
+    try {
+      const data = await getUserSheets(uid);
+      setMySheets(data as ScanResult[]);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoadingSheets(false);
+    }
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
@@ -32,19 +52,7 @@ export default function DashboardPage() {
       }
     });
     return () => unsubscribe();
-  }, [router]);
-
-  const loadUserSheets = async (uid: string) => {
-    setLoadingSheets(true);
-    try {
-      const data = await getUserSheets(uid);
-      setMySheets(data as ScanResult[]);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoadingSheets(false);
-    }
-  };
+  }, [router, loadUserSheets]);
 
   const handleDelete = async (sheetId: number, event: React.MouseEvent) => {
     event.stopPropagation();
@@ -144,7 +152,7 @@ export default function DashboardPage() {
                 mySheets.map((sheet) => (
                   <div
                     key={sheet.id}
-                    onClick={() => router.push(`/grading/${sheet.id}`)}
+                    onClick={() => router.push(`/grading/${sheet.id}?mode=exam`)}
                     className="flex items-center justify-between py-3 px-1 hover:bg-[#fcfcfa] cursor-pointer transition group"
                   >
                     <div>
@@ -155,10 +163,27 @@ export default function DashboardPage() {
                         문항 수: {sheet.answers.length}문항 (과목: {sheet.pageLabel})
                       </p>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs font-semibold text-[#214832] opacity-0 group-hover:opacity-100 transition">
-                        이어서 풀기 &gt;
-                      </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          router.push(`/grading/${sheet.id}?mode=workbook`);
+                        }}
+                        className="px-2 py-1 border border-[#214832] bg-[#eef6e9] text-[11px] font-bold text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
+                      >
+                        문제집
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          router.push(`/grading/${sheet.id}?mode=exam`);
+                        }}
+                        className="px-2 py-1 border border-[#cfd7cc] bg-white text-[11px] font-bold text-[#566158] hover:bg-[#f8fafc] cursor-pointer"
+                      >
+                        시험지
+                      </button>
                       <button
                         onClick={(e) => handleDelete(sheet.id as number, e)}
                         className="p-1 text-xs text-[#a8201a] hover:bg-red-50 cursor-pointer rounded"
