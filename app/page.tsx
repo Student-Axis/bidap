@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
@@ -14,12 +14,49 @@ type ExtractedAnswer = {
   column: number;
 };
 
+type SheetPurpose = "workbook" | "mock" | "exam";
+type SheetBucket = "active" | "new" | "done";
+type StatusFilter = "all" | SheetBucket;
+type PurposeFilter = "all" | SheetPurpose;
+
 type ScanResult = {
   id?: number;
   title: string;
   pageLabel: string;
   answers: ExtractedAnswer[];
+  userAnswers?: Record<string | number, string> | null;
+  isGraded?: boolean;
+  progressUpdatedAt?: string | null;
+  purpose?: SheetPurpose;
+  mockSubject?: string | null;
+  warnings?: string[];
 };
+
+function getAnsweredCount(sheet: ScanResult) {
+  const answers = sheet.userAnswers ?? {};
+  return Object.values(answers).filter((value) => String(value ?? "").trim() !== "").length;
+}
+
+function getBucket(sheet: ScanResult): SheetBucket {
+  const answeredCount = getAnsweredCount(sheet);
+  if (sheet.isGraded) {
+    return "done";
+  }
+  if (answeredCount > 0) {
+    return "active";
+  }
+  return "new";
+}
+
+function getPurposeLabel(purpose?: SheetPurpose) {
+  if (purpose === "mock") return "모의고사";
+  if (purpose === "exam") return "시험지";
+  return "문제집";
+}
+
+function getRouteMode(purpose?: SheetPurpose) {
+  return purpose ?? "workbook";
+}
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -27,6 +64,54 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [mySheets, setMySheets] = useState<ScanResult[]>([]);
   const [loadingSheets, setLoadingSheets] = useState(false);
+  const [deletingSheetId, setDeletingSheetId] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
+
+  const dashboardCounts = useMemo(() => {
+    return {
+      all: mySheets.length,
+      active: mySheets.filter((sheet) => getBucket(sheet) === "active").length,
+      new: mySheets.filter((sheet) => getBucket(sheet) === "new").length,
+      done: mySheets.filter((sheet) => getBucket(sheet) === "done").length,
+    };
+  }, [mySheets]);
+
+  const filteredSheets = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+
+    return mySheets.filter((sheet) => {
+      const bucket = getBucket(sheet);
+      const purpose = sheet.purpose ?? "workbook";
+      const bucketLabel = bucket === "active" ? "풀고있는 문제 진행중" : bucket === "done" ? "푼 문제 완료" : "아직 안푼 문제 대기";
+      const searchableText = [
+        sheet.title,
+        sheet.pageLabel,
+        getPurposeLabel(purpose),
+        purpose,
+        bucketLabel,
+        `${sheet.answers.length}문항`,
+        ...(sheet.warnings ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      const matchesSearch = query === "" || searchableText.includes(query);
+      const matchesStatus = statusFilter === "all" || bucket === statusFilter;
+      const matchesPurpose = purposeFilter === "all" || purpose === purposeFilter;
+
+      return matchesSearch && matchesStatus && matchesPurpose;
+    });
+  }, [mySheets, purposeFilter, searchQuery, statusFilter]);
+
+  const groupedSheets = useMemo(() => {
+    return {
+      active: filteredSheets.filter((sheet) => getBucket(sheet) === "active"),
+      new: filteredSheets.filter((sheet) => getBucket(sheet) === "new"),
+      done: filteredSheets.filter((sheet) => getBucket(sheet) === "done"),
+    };
+  }, [filteredSheets]);
 
   const loadUserSheets = useCallback(async (uid: string) => {
     setLoadingSheets(true);
@@ -57,12 +142,16 @@ export default function DashboardPage() {
   const handleDelete = async (sheetId: number, event: React.MouseEvent) => {
     event.stopPropagation();
     if (!user || !confirm("정답지를 완전히 소거하시겠습니까? 관련된 사용자의 채점 진척 정보 또한 함께 일괄 삭제됩니다.")) return;
+    setDeletingSheetId(sheetId);
     try {
       await deleteAnswerSheet(sheetId, user.uid);
-      alert("성공적으로 소거되었습니다.");
-      loadUserSheets(user.uid);
+      setMySheets((prev) => prev.filter((sheet) => sheet.id !== sheetId));
+      await loadUserSheets(user.uid);
     } catch (e) {
       console.error(e);
+      alert(e instanceof Error ? e.message : "삭제 과정에서 오류가 발생했습니다.");
+    } finally {
+      setDeletingSheetId(null);
     }
   };
 
@@ -72,6 +161,100 @@ export default function DashboardPage() {
       router.push("/login");
     }
   };
+
+  const renderSheetRow = (sheet: ScanResult) => {
+    const answeredCount = getAnsweredCount(sheet);
+    const totalCount = sheet.answers.length;
+    const progressRate = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
+    const bucket = getBucket(sheet);
+    const bucketLabel = bucket === "active" ? "진행중" : bucket === "done" ? "완료" : "대기";
+
+    return (
+      <div
+        key={sheet.id}
+        onClick={() => router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
+        className="cursor-pointer border-b border-[#edf0ec] px-3 py-3 transition last:border-b-0 hover:bg-[#fbfcfa] group"
+      >
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <p className="min-w-0 truncate text-sm font-black text-[#101612] group-hover:text-[#214832]">
+                {sheet.title}
+              </p>
+              <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
+                {getPurposeLabel(sheet.purpose)}
+              </span>
+            </div>
+            <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
+              {sheet.pageLabel || "과목 미입력"} · {answeredCount}/{totalCount}문항
+            </p>
+          </div>
+          <span className="shrink-0 border border-[#dfe4dc] bg-white px-2 py-1 text-center text-[11px] font-black text-[#214832]">
+            {bucketLabel}
+          </span>
+        </div>
+
+        <div className="mt-2 grid grid-cols-[minmax(0,1fr)_34px] items-center gap-2">
+          <div className="h-1.5 overflow-hidden bg-[#e5e9e2]">
+            <div className="h-full bg-[#214832]" style={{ width: `${progressRate}%` }} />
+          </div>
+          <p className="text-right text-[10px] font-bold text-[#667067]">{progressRate}%</p>
+        </div>
+
+        <div className="mt-2 grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`);
+            }}
+            className="h-8 border border-[#214832] bg-[#eef6e9] px-2 text-[11px] font-bold text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
+          >
+            열기
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              router.push(`/edit/${sheet.id}`);
+            }}
+            className="h-8 border border-[#cfd7cc] bg-[#f8fafc] px-2 text-[11px] font-bold text-[#1e293b] hover:bg-white cursor-pointer"
+          >
+            수정
+          </button>
+          <button
+            type="button"
+            onClick={(event) => handleDelete(sheet.id as number, event)}
+            disabled={deletingSheetId === sheet.id}
+            className="h-8 px-2 text-[11px] font-bold text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50"
+          >
+            {deletingSheetId === sheet.id ? "삭제 중" : "삭제"}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderSheetSection = (
+    title: string,
+    description: string,
+    sheets: ScanResult[],
+  ) => (
+    <section className="border border-[#dfe4dc] bg-white">
+      <div className="flex items-center justify-between border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-black text-[#101612]">{title}</h3>
+          <p className="mt-0.5 truncate text-[11px] font-semibold text-[#667067]">{description}</p>
+        </div>
+        <span className="text-xs font-black text-[#214832]">{sheets.length}</span>
+      </div>
+      {sheets.length === 0 ? (
+        <p className="px-3 py-4 text-xs text-[#8a948c]">해당 정답지가 없습니다.</p>
+      ) : (
+        <div>{sheets.map(renderSheetRow)}</div>
+      )}
+    </section>
+  );
 
   if (loading) {
     return (
@@ -102,97 +285,148 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <section className="mx-auto max-w-7xl px-5 py-8">
-        <div className="grid gap-8 lg:grid-cols-[1.1fr_0.9fr]">
-          
-          {/* 왼쪽: 새로운 데이터 수집 분기 */}
-          <div className="space-y-6">
-            <div className="border border-[#cfd7cc] bg-white p-6 shadow-xs">
-              <h2 className="text-lg font-bold text-[#101612]">새 정답지 구성하기</h2>
-              <p className="mt-1 text-sm text-[#566158]">채점 기준이 될 문제 번호와 모범 답안 템플릿을 등록합니다.</p>
+      <section className="mx-auto max-w-7xl px-5 py-5">
+        <div className="grid gap-4">
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_360px]">
+            <div className="border border-[#cfd7cc] bg-white p-4 shadow-xs">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <h2 className="text-base font-black text-[#101612]">새 정답지 구성</h2>
+                  <p className="mt-0.5 text-xs font-semibold text-[#566158]">
+                    OCR 또는 수동 OMR로 채점 기준 답안을 등록합니다.
+                  </p>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 lg:w-[520px]">
+                  <button
+                    onClick={() => router.push("/create-ocr")}
+                    className="border border-[#214832] bg-[#fdfefe] px-4 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer"
+                  >
+                    <span className="text-xs font-black text-[#214832]">OCR 촬영 스캔</span>
+                    <p className="mt-1 text-[11px] font-semibold text-[#526058]">사진에서 정답 번호 추출</p>
+                  </button>
 
-              <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                <button
-                  onClick={() => router.push("/create-ocr")}
-                  className="border border-[#214832] bg-[#fdfefe] hover:bg-[#f2faf3] p-5 text-left transition cursor-pointer flex flex-col justify-between"
-                >
-                  <span className="text-2xl">📷</span>
-                  <div className="mt-4">
-                    <h3 className="font-bold text-[#214832] text-sm">OCR 촬영 스캔</h3>
-                    <p className="mt-1 text-[11px] text-[#526058] leading-4">종이 답지를 카메라 기기로 촬영하여 문항과 원본 답을 자동 변환 및 감금합니다.</p>
-                  </div>
-                </button>
-
-                <button
-                  onClick={() => router.push("/create-manual")}
-                  className="border border-[#cfd7cc] bg-white hover:bg-[#fcfcfa] p-5 text-left transition cursor-pointer flex flex-col justify-between"
-                >
-                  <span className="text-2xl">✍️</span>
-                  <div className="mt-4">
-                    <h3 className="font-bold text-[#101612] text-sm">수동 기입 개설</h3>
-                    <p className="mt-1 text-[11px] text-[#566158] leading-4">문제 범위를 사용자가 선정한 후, 정답 키 값을 수동 배열화하여 잠금 처리합니다.</p>
-                  </div>
-                </button>
+                  <button
+                    onClick={() => router.push("/create-manual")}
+                    className="border border-[#cfd7cc] bg-white px-4 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
+                  >
+                    <span className="text-xs font-black text-[#101612]">수동 OMR 기입</span>
+                    <p className="mt-1 text-[11px] font-semibold text-[#566158]">문제집/모의고사/시험지 생성</p>
+                  </button>
+                </div>
               </div>
+            </div>
+
+            <div className="grid grid-cols-4 border border-[#cfd7cc] bg-white shadow-xs">
+              {[
+                ["전체", dashboardCounts.all],
+                ["진행중", dashboardCounts.active],
+                ["대기", dashboardCounts.new],
+                ["완료", dashboardCounts.done],
+              ].map(([label, count]) => (
+                <div key={label} className="border-r border-[#dfe4dc] px-3 py-3 text-center last:border-r-0">
+                  <p className="text-lg font-black text-[#101612]">{count}</p>
+                  <p className="mt-0.5 text-[10px] font-black text-[#667067]">{label}</p>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* 오른쪽: 정답지 목록 피드 */}
-          <div className="border border-[#cfd7cc] bg-white p-6 shadow-xs flex flex-col">
-            <div className="flex items-center justify-between border-b border-[#dfe4dc] pb-3 mb-4">
-              <h2 className="text-md font-bold">내 저장 정답지 리스트</h2>
+          <div className="border border-[#cfd7cc] bg-white p-4 shadow-xs">
+            <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-3 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <h2 className="text-base font-black text-[#101612]">내 저장 정답지</h2>
+                <p className="mt-0.5 text-xs font-semibold text-[#667067]">
+                  {filteredSheets.length}개 표시 중 · 전체 {mySheets.length}개
+                </p>
+              </div>
+
+              <div className="grid gap-2 lg:grid-cols-[260px_170px_150px]">
+                <label className="block">
+                  <span className="sr-only">문제 검색</span>
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="문제 검색: 제목, 과목, 유형"
+                    className="h-9 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-bold text-[#101612] outline-hidden placeholder:text-[#8a948c] focus:border-[#214832]"
+                  />
+                </label>
+
+                <select
+                  value={statusFilter}
+                  onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
+                  className="h-9 border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-black text-[#101612] outline-hidden focus:border-[#214832]"
+                  aria-label="상태 필터"
+                >
+                  <option value="all">상태 전체</option>
+                  <option value="active">풀고있는 문제</option>
+                  <option value="new">아직 안푼 문제</option>
+                  <option value="done">푼 문제</option>
+                </select>
+
+                <select
+                  value={purposeFilter}
+                  onChange={(event) => setPurposeFilter(event.target.value as PurposeFilter)}
+                  className="h-9 border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-black text-[#101612] outline-hidden focus:border-[#214832]"
+                  aria-label="유형 필터"
+                >
+                  <option value="all">유형 전체</option>
+                  <option value="workbook">문제집</option>
+                  <option value="mock">모의고사</option>
+                  <option value="exam">시험지</option>
+                </select>
+              </div>
             </div>
 
-            <div className="divide-y divide-[#dfe4dc] max-h-[380px] overflow-y-auto flex-1 pr-1">
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {[
+                ["all", "전체", dashboardCounts.all],
+                ["active", "풀고있는 문제", dashboardCounts.active],
+                ["new", "아직 안푼 문제", dashboardCounts.new],
+                ["done", "푼 문제", dashboardCounts.done],
+              ].map(([value, label, count]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setStatusFilter(value as StatusFilter)}
+                  className={`border px-3 py-1.5 text-[11px] font-black transition cursor-pointer ${
+                    statusFilter === value
+                      ? "border-[#214832] bg-[#214832] text-white"
+                      : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
+                  }`}
+                >
+                  {label} {count}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-3 grid max-h-[calc(100vh-285px)] gap-3 overflow-y-auto pr-1 xl:grid-cols-3">
               {loadingSheets ? (
-                <p className="py-8 text-center text-xs text-[#566158]">로컬 클라이언트 통신 중...</p>
+                <p className="col-span-full py-8 text-center text-xs text-[#566158]">로컬 클라이언트 통신 중...</p>
               ) : mySheets.length === 0 ? (
-                <p className="py-12 text-center text-xs text-[#566158]">아직 정답지가 존재하지 않습니다. 상단 옵션을 통해 정답지를 제작하세요.</p>
+                <p className="col-span-full py-12 text-center text-xs text-[#566158]">아직 정답지가 존재하지 않습니다. 상단 옵션을 통해 정답지를 제작하세요.</p>
+              ) : filteredSheets.length === 0 ? (
+                <div className="col-span-full flex min-h-[260px] items-center justify-center border border-dashed border-[#cfd7cc] bg-[#fbfcfa]">
+                  <p className="text-xs font-bold text-[#667067]">검색/필터 조건에 맞는 정답지가 없습니다.</p>
+                </div>
               ) : (
-                mySheets.map((sheet) => (
-                  <div
-                    key={sheet.id}
-                    onClick={() => router.push(`/grading/${sheet.id}?mode=exam`)}
-                    className="flex items-center justify-between py-3 px-1 hover:bg-[#fcfcfa] cursor-pointer transition group"
-                  >
-                    <div>
-                      <p className="text-sm font-bold text-[#101612] group-hover:text-[#214832]">
-                        {sheet.title}
-                      </p>
-                      <p className="mt-1 text-[11px] text-[#667067]">
-                        문항 수: {sheet.answers.length}문항 (과목: {sheet.pageLabel})
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          router.push(`/grading/${sheet.id}?mode=workbook`);
-                        }}
-                        className="px-2 py-1 border border-[#214832] bg-[#eef6e9] text-[11px] font-bold text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
-                      >
-                        문제집
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          router.push(`/grading/${sheet.id}?mode=exam`);
-                        }}
-                        className="px-2 py-1 border border-[#cfd7cc] bg-white text-[11px] font-bold text-[#566158] hover:bg-[#f8fafc] cursor-pointer"
-                      >
-                        시험지
-                      </button>
-                      <button
-                        onClick={(e) => handleDelete(sheet.id as number, e)}
-                        className="p-1 text-xs text-[#a8201a] hover:bg-red-50 cursor-pointer rounded"
-                      >
-                        삭제
-                      </button>
-                    </div>
-                  </div>
-                ))
+                <>
+                  {renderSheetSection(
+                    "풀고있는 문제",
+                    "답안을 입력하다가 아직 채점 완료하지 않은 정답지",
+                    groupedSheets.active,
+                  )}
+                  {renderSheetSection(
+                    "아직 안푼 문제",
+                    "저장만 해두고 아직 답안을 입력하지 않은 정답지",
+                    groupedSheets.new,
+                  )}
+                  {renderSheetSection(
+                    "푼 문제",
+                    "채점 완료 또는 문제집 완료로 저장된 정답지",
+                    groupedSheets.done,
+                  )}
+                </>
               )}
             </div>
           </div>

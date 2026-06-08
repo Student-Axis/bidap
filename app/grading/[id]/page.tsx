@@ -15,6 +15,11 @@ type ExtractedAnswer = {
   column: number;
 };
 
+type StudyMode = "workbook" | "mock" | "exam";
+type ScorePreset = "korean" | "math" | "english" | "history" | "inquiry" | "custom";
+type MockSubject = Exclude<ScorePreset, "custom">;
+type ExamPointMode = "one" | "two" | "three" | "custom";
+
 type ScanResult = {
   id?: number;
   title: string;
@@ -23,9 +28,10 @@ type ScanResult = {
   answers: ExtractedAnswer[];
   warnings: string[];
   ocrText?: string;
+  purpose?: StudyMode;
+  mockSubject?: MockSubject;
+  defaultScorePoints?: Record<number, number> | null;
 };
-
-type StudyMode = "workbook" | "exam";
 
 // 피로도가 가장 낮은 모노크롬 차콜 블랙 테마로 고정
 const BLACK_OMR_THEME = {
@@ -37,6 +43,88 @@ const BLACK_OMR_THEME = {
 };
 
 const EMPTY_ANSWERS: ExtractedAnswer[] = [];
+const SCORE_PRESET_LABELS: Record<ScorePreset, string> = {
+  korean: "국어 45문항 / 100점",
+  math: "수학 30문항 / 100점",
+  english: "영어 45문항 / 100점",
+  history: "한국사 20문항 / 50점",
+  inquiry: "탐구 20문항 / 50점",
+  custom: "자동 감지 불가 / 기본 1점",
+};
+const EXAM_POINT_MODE_LABELS: Record<ExamPointMode, string> = {
+  one: "전체 1점",
+  two: "전체 2점",
+  three: "전체 3점",
+  custom: "문항별 직접 입력",
+};
+
+function detectScorePreset(title: string, subject: string, count: number): ScorePreset {
+  const text = `${title} ${subject}`.toLowerCase();
+  if (text.includes("수학") || text.includes("math")) return "math";
+  if (text.includes("국어") || text.includes("언어")) return "korean";
+  if (text.includes("영어") || text.includes("english")) return "english";
+  if (text.includes("한국사")) return "history";
+  if (text.includes("탐구") || text.includes("사회") || text.includes("과학")) return "inquiry";
+  if (count === 30) return "math";
+  if (count === 45) return "korean";
+  if (count === 20) return "inquiry";
+  return "custom";
+}
+
+function distributePoints(
+  answers: ExtractedAnswer[],
+  lowCount: number,
+  middleCount: number,
+  highPoint: number,
+) {
+  const sorted = [...answers].sort((left, right) => left.number - right.number);
+  const result: Record<number, number> = {};
+
+  sorted.forEach((item, index) => {
+    if (index < lowCount) {
+      result[item.number] = 2;
+    } else if (index < lowCount + middleCount) {
+      result[item.number] = 3;
+    } else {
+      result[item.number] = highPoint;
+    }
+  });
+
+  return result;
+}
+
+function buildScorePoints(answers: ExtractedAnswer[], preset: ScorePreset) {
+  if (answers.length === 0) return {};
+
+  if (preset === "math" && answers.length === 30) {
+    return distributePoints(answers, 5, 10, 4);
+  }
+
+  if ((preset === "korean" || preset === "english") && answers.length === 45) {
+    return distributePoints(answers, 35, 10, 3);
+  }
+
+  if ((preset === "history" || preset === "inquiry") && answers.length === 20) {
+    return distributePoints(answers, 10, 10, 3);
+  }
+
+  return Object.fromEntries(answers.map((item) => [item.number, 1]));
+}
+
+function buildUniformScorePoints(answers: ExtractedAnswer[], point: number) {
+  return Object.fromEntries(answers.map((item) => [item.number, point]));
+}
+
+function inferExamPointMode(
+  answers: ExtractedAnswer[],
+  points: Record<number, number>,
+): ExamPointMode {
+  const values = answers.map((item) => points[item.number]);
+  if (values.length > 0 && values.every((point) => point === 1)) return "one";
+  if (values.length > 0 && values.every((point) => point === 2)) return "two";
+  if (values.length > 0 && values.every((point) => point === 3)) return "three";
+  return "custom";
+}
 
 function getInitialStudyMode(): StudyMode {
   if (typeof window === "undefined") {
@@ -44,7 +132,11 @@ function getInitialStudyMode(): StudyMode {
   }
 
   const mode = new URLSearchParams(window.location.search).get("mode");
-  return mode === "workbook" || mode === "exam" ? mode : "exam";
+  return mode === "workbook" || mode === "mock" || mode === "exam" ? mode : "exam";
+}
+
+function getAllowedMode(sheet: ScanResult): StudyMode {
+  return sheet.purpose ?? "workbook";
 }
 
 export default function GradingPage() {
@@ -59,6 +151,9 @@ export default function GradingPage() {
   const [studyMode, setStudyMode] = useState<StudyMode>(getInitialStudyMode);
   const [workbookIndex, setWorkbookIndex] = useState(0);
   const [workbookSubmitted, setWorkbookSubmitted] = useState<Record<string | number, boolean>>({});
+  const [scorePreset, setScorePreset] = useState<ScorePreset>("custom");
+  const [examPointMode, setExamPointMode] = useState<ExamPointMode>("one");
+  const [scorePoints, setScorePoints] = useState<Record<number, number>>({});
 
   // OMR 기재용 메타 정보
   const [examineeTitle, setExamineeTitle] = useState("");
@@ -74,14 +169,27 @@ export default function GradingPage() {
         router.push("/");
         return;
       }
-      setActiveSheet(target as ScanResult);
+      const sheet = target as ScanResult;
+      setActiveSheet(sheet);
+      setStudyMode(getAllowedMode(sheet));
       setExamineeTitle(target.title);
       setExamineeSubject(target.pageLabel);
+      const detectedPreset = detectScorePreset(target.title, target.pageLabel, target.answers.length);
+      setScorePreset(detectedPreset);
+      const defaultScorePoints =
+        sheet.purpose === "exam" && sheet.defaultScorePoints
+          ? sheet.defaultScorePoints
+          : buildScorePoints(target.answers as ExtractedAnswer[], detectedPreset);
 
       const progress = await getUserProgress(uid, sheetId);
       if (progress) {
+        const nextScorePoints = progress.scorePoints ?? defaultScorePoints;
         setUserAnswers(progress.userAnswers ?? {});
         setIsGraded(progress.isGraded ?? false);
+        setScorePoints(nextScorePoints);
+        if (sheet.purpose === "exam") {
+          setExamPointMode(inferExamPointMode(target.answers as ExtractedAnswer[], nextScorePoints));
+        }
         const submitted: Record<string | number, boolean> = {};
         target.answers.forEach((ans: ExtractedAnswer) => {
           if ((progress.userAnswers?.[ans.number] ?? "").trim() !== "") {
@@ -96,6 +204,10 @@ export default function GradingPage() {
         });
         setUserAnswers(clean);
         setWorkbookSubmitted({});
+        setScorePoints(defaultScorePoints);
+        if (sheet.purpose === "exam") {
+          setExamPointMode(inferExamPointMode(target.answers as ExtractedAnswer[], defaultScorePoints));
+        }
       }
     } catch (e) {
       console.error(e);
@@ -124,7 +236,8 @@ export default function GradingPage() {
         user.uid,
         activeSheet.id,
         updated,
-        forceGraded !== undefined ? forceGraded : isGraded
+        forceGraded !== undefined ? forceGraded : isGraded,
+        scorePoints
       );
     } catch (e) {
       console.error(e);
@@ -132,6 +245,7 @@ export default function GradingPage() {
   };
 
   const answersList = activeSheet?.answers ?? EMPTY_ANSWERS;
+  const allowedMode = activeSheet ? getAllowedMode(activeSheet) : studyMode;
   const gradingStats = useMemo(() => {
     if (answersList.length === 0) {
       return { correct: 0, incorrect: 0, total: 0, rate: 0, allCorrect: false };
@@ -153,6 +267,26 @@ export default function GradingPage() {
       allCorrect: correct === answersList.length,
     };
   }, [answersList, userAnswers]);
+
+  const scoreStats = useMemo(() => {
+    const perfectScore = answersList.reduce(
+      (total, item) => total + (scorePoints[item.number] ?? 0),
+      0,
+    );
+    const earnedScore = answersList.reduce((total, item) => {
+      const value = (userAnswers[item.number] ?? "").trim();
+      if (value && value === item.answer.trim()) {
+        return total + (scorePoints[item.number] ?? 0);
+      }
+      return total;
+    }, 0);
+
+    return {
+      earned: earnedScore,
+      perfect: perfectScore,
+      missed: Math.max(0, perfectScore - earnedScore),
+    };
+  }, [answersList, scorePoints, userAnswers]);
 
   const workbookStats = useMemo(() => {
     let solved = 0;
@@ -194,7 +328,7 @@ export default function GradingPage() {
     if (studyMode === "workbook") {
       setWorkbookSubmitted((prev) => ({ ...prev, [num]: false }));
     }
-    void syncProgress(next, studyMode === "exam" ? isGraded : workbookStats.complete);
+    void syncProgress(next, studyMode === "workbook" ? workbookStats.complete : isGraded);
   };
 
   const submitWorkbookAnswer = () => {
@@ -245,6 +379,44 @@ export default function GradingPage() {
     setWorkbookIndex(firstWrongOrEmpty >= 0 ? firstWrongOrEmpty : answersList.length - 1);
   };
 
+  const applyScorePreset = (preset: ScorePreset) => {
+    setScorePreset(preset);
+    const nextPoints = buildScorePoints(answersList, preset);
+    setScorePoints(nextPoints);
+    if (user && activeSheet?.id) {
+      void saveUserProgress(user.uid, activeSheet.id, userAnswers, isGraded, nextPoints);
+    }
+  };
+
+  const applyExamPointMode = (mode: ExamPointMode) => {
+    setExamPointMode(mode);
+    if (mode === "custom") {
+      return;
+    }
+
+    const pointByMode = {
+      one: 1,
+      two: 2,
+      three: 3,
+    }[mode];
+    const nextPoints = buildUniformScorePoints(answersList, pointByMode);
+    setScorePoints(nextPoints);
+    if (user && activeSheet?.id) {
+      void saveUserProgress(user.uid, activeSheet.id, userAnswers, isGraded, nextPoints);
+    }
+  };
+
+  const updateScorePoint = (questionNumber: number, point: number) => {
+    const safePoint = Math.max(0, point);
+    const nextPoints = { ...scorePoints, [questionNumber]: safePoint };
+    setScorePreset("custom");
+    setExamPointMode("custom");
+    setScorePoints(nextPoints);
+    if (user && activeSheet?.id) {
+      void saveUserProgress(user.uid, activeSheet.id, userAnswers, isGraded, nextPoints);
+    }
+  };
+
   if (loading || !activeSheet) {
     return (
       <div className="min-h-screen bg-[#f7f8f4] flex items-center justify-center">
@@ -264,34 +436,16 @@ export default function GradingPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex border border-[#cfd7cc] bg-[#f8fafc] p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setStudyMode("workbook");
-                setIsGraded(false);
-              }}
-              className={`px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                studyMode === "workbook"
-                  ? "bg-[#214832] text-white"
-                  : "text-[#566158] hover:bg-white"
-              }`}
-            >
-              문제집
-            </button>
-            <button
-              type="button"
-              onClick={() => setStudyMode("exam")}
-              className={`px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                studyMode === "exam"
-                  ? "bg-[#214832] text-white"
-                  : "text-[#566158] hover:bg-white"
-              }`}
-            >
-              시험지
-            </button>
+            <span className="bg-[#214832] px-3 py-1.5 text-xs font-bold text-white">
+              {allowedMode === "workbook"
+                ? "문제집"
+                : allowedMode === "mock"
+                  ? "모의고사"
+                  : "시험지"}
+            </span>
           </div>
 
-          {studyMode === "exam" && !isGraded ? (
+          {studyMode !== "workbook" && !isGraded ? (
             <button
               onClick={() => {
                 setIsGraded(true);
@@ -301,7 +455,7 @@ export default function GradingPage() {
             >
               마킹 답안 채점 수행
             </button>
-          ) : studyMode === "exam" ? (
+          ) : studyMode !== "workbook" ? (
             <>
               <button
                 onClick={() => {
@@ -342,6 +496,99 @@ export default function GradingPage() {
           </button>
         </div>
       </div>
+
+      {studyMode !== "workbook" && (
+        <section className="w-full max-w-7xl mb-4 grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+          <div className="bg-white border border-[#cfd7cc] p-4 shadow-xs">
+            <p className="text-xs font-bold text-[#566158]">
+              {studyMode === "mock" ? "모의고사 자동 점수" : "시험지 선택 배점 점수"}
+            </p>
+            <div className="mt-3 flex items-end gap-2">
+              <span className="text-4xl font-black text-[#101612]">{isGraded ? scoreStats.earned : "--"}</span>
+              <span className="pb-1 text-sm font-bold text-[#667067]">/ {scoreStats.perfect || "--"}점</span>
+            </div>
+            <p className="mt-2 text-xs font-semibold text-[#566158]">
+              {isGraded
+                ? `맞은 문항 ${gradingStats.correct}개 · 감점 ${scoreStats.missed}점`
+                : studyMode === "mock"
+                  ? "모의고사는 과목 프리셋으로 배점을 자동 계산합니다."
+                  : "시험지는 배점 방식을 선택한 뒤 한 번에 점수를 계산합니다."}
+            </p>
+            {studyMode === "mock" ? (
+              <>
+                <label className="mt-4 block text-[11px] font-bold text-[#566158]">
+                  모의고사 과목
+                </label>
+                <select
+                  value={scorePreset}
+                  onChange={(event) => applyScorePreset(event.target.value as ScorePreset)}
+                  className="mt-1 h-9 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold text-[#1e293b] focus:outline-hidden"
+                >
+                  {Object.entries(SCORE_PRESET_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <>
+                <label className="mt-4 block text-[11px] font-bold text-[#566158]">
+                  시험지 배점 방식
+                </label>
+                <select
+                  value={examPointMode}
+                  onChange={(event) => applyExamPointMode(event.target.value as ExamPointMode)}
+                  className="mt-1 h-9 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold text-[#1e293b] focus:outline-hidden"
+                >
+                  {Object.entries(EXAM_POINT_MODE_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+          </div>
+
+          <div className="bg-white border border-[#cfd7cc] p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-[#566158]">문항별 배점</p>
+                <h3 className="mt-1 text-sm font-black text-[#101612]">
+                  {studyMode === "mock"
+                    ? "자동 적용된 과목별 배점"
+                    : "선택한 배점을 문항별로 수정 가능"}
+                </h3>
+              </div>
+              <span className="text-xs font-bold text-[#214832]">
+                총점 {scoreStats.perfect}점
+              </span>
+            </div>
+            <div className="mt-3 grid max-h-32 grid-cols-5 gap-2 overflow-y-auto pr-1 sm:grid-cols-8 lg:grid-cols-10">
+              {answersList.map((item) => (
+                <label
+                  key={item.number}
+                  className="grid grid-cols-[1fr_42px] items-center gap-1 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1"
+                >
+                  <span className="font-mono text-[11px] font-black text-[#566158]">
+                    {item.number}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={scorePoints[item.number] ?? 0}
+                    onChange={(event) => updateScorePoint(item.number, Number(event.target.value))}
+                    disabled={studyMode === "mock"}
+                    className="h-7 w-full border border-[#cbd5e1] bg-white text-center text-xs font-black focus:outline-hidden"
+                    aria-label={`${item.number}번 배점`}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {studyMode === "workbook" ? (
         <div className="w-full max-w-7xl grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">

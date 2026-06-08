@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 
 type ExtractedAnswer = {
   number: number;
@@ -56,6 +56,11 @@ export default function OmrLayout({
   
   // 모바일 "한 문제 집중 모드"를 제어하기 위한 포커스 인덱스 상태
   const [mobileActiveIndex, setMobileActiveIndex] = useState(0);
+  const activeIndex =
+    answersList.length === 0
+      ? 0
+      : Math.min(mobileActiveIndex, answersList.length - 1);
+  const activeItem = answersList[activeIndex];
 
   // OMR 가로 정렬 다단 구조 가공 (데스크톱 전용)
   const columnCount = Math.ceil(answersList.length / 20);
@@ -76,6 +81,69 @@ export default function OmrLayout({
       }, 180);
     }
   };
+
+  useEffect(() => {
+    if (mode === "grading" && isGraded) {
+      return;
+    }
+
+    const handleKeyboardMarking = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+      ) {
+        return;
+      }
+
+      const item = answersList[activeIndex];
+      if (!item) {
+        return;
+      }
+
+      if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        event.preventDefault();
+        setMobileActiveIndex((prev) => Math.max(0, prev - 1));
+        return;
+      }
+
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        setMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1));
+        return;
+      }
+
+      if (event.key === "Backspace" || event.key === "Delete") {
+        event.preventDefault();
+        const currentValue = userAnswers[item.number] ?? "";
+        onChangeAnswer(
+          item.number,
+          item.kind === "short" ? currentValue.slice(0, -1) : "",
+        );
+        return;
+      }
+
+      if (item.kind === "choice" && /^[1-5]$/.test(event.key)) {
+        event.preventDefault();
+        onChangeAnswer(item.number, event.key);
+        setTimeout(() => {
+          setMobileActiveIndex((prev) => {
+            if (prev < answersList.length - 1) return prev + 1;
+            return prev;
+          });
+        }, 120);
+      }
+
+      if (item.kind === "short" && /^[0-9]$/.test(event.key)) {
+        event.preventDefault();
+        const currentValue = userAnswers[item.number] ?? "";
+        onChangeAnswer(item.number, `${currentValue}${event.key}`);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyboardMarking);
+    return () => window.removeEventListener("keydown", handleKeyboardMarking);
+  }, [activeIndex, answersList, isGraded, mode, onChangeAnswer, userAnswers]);
 
   // 진행 통계 계산
   const answeredCount = useMemo(() => {
@@ -159,6 +227,17 @@ export default function OmrLayout({
               </div>
             )}
 
+            {mode === "create" && activeItem && (
+              <div className="border border-[#cbd5e1] bg-[#f8fafc] p-2 text-center">
+                <p className="text-[10px] font-black text-slate-700">
+                  키보드 마킹: {activeItem.number}번
+                </p>
+                <p className="mt-1 text-[9px] font-semibold text-slate-500">
+                  숫자 1~5 입력 · 방향키 이동 · Backspace 삭제
+                </p>
+              </div>
+            )}
+
             <div className={`border-2 border-dashed ${palette.primary} p-3 text-center bg-white mt-auto`}>
               <p className={`text-[10px] font-bold ${palette.solidText}`}>
                 {mode === "create" ? "정답 데이터 저장" : isGraded ? "채점 완료 상태" : "작성 답안 채점"}
@@ -189,14 +268,19 @@ export default function OmrLayout({
                 </div>
 
                 <div className="divide-y divide-gray-200 flex-1">
-                  {colAnswers.map((item) => {
+                  {colAnswers.map((item, itemIdx) => {
                     const userVal = userAnswers[item.number] ?? "";
                     const isCorrect = userVal.trim() === item.answer.trim();
+                    const itemGlobalIndex = colIdx * 20 + itemIdx;
+                    const isActive = activeIndex === itemGlobalIndex;
 
                     return (
                       <div
                         key={item.number}
-                        className={`flex items-center justify-between p-1 text-xs gap-1.5 h-[34px] transition ${
+                        onClick={() => setMobileActiveIndex(itemGlobalIndex)}
+                        className={`flex items-center justify-between p-1 text-xs gap-1.5 h-[34px] transition cursor-pointer ${
+                          isActive ? "ring-2 ring-[#214832] ring-inset" : ""
+                        } ${
                           isGraded
                             ? isCorrect
                               ? "bg-emerald-50"
@@ -232,7 +316,10 @@ export default function OmrLayout({
                                     key={val}
                                     type="button"
                                     disabled={mode === "grading" && isGraded}
-                                    onClick={() => onChangeAnswer(item.number, isSelected ? "" : valStr)}
+                                    onClick={() => {
+                                      setMobileActiveIndex(itemGlobalIndex);
+                                      onChangeAnswer(item.number, isSelected ? "" : valStr);
+                                    }}
                                     className={`w-5.5 h-5.5 rounded-full border flex items-center justify-center text-[9px] font-black transition cursor-pointer ${
                                       isSelected
                                         ? mode === "create"
@@ -252,6 +339,7 @@ export default function OmrLayout({
                               value={userVal}
                               disabled={mode === "grading" && isGraded}
                               placeholder="정답"
+                              onFocus={() => setMobileActiveIndex(itemGlobalIndex)}
                               onChange={(e) => onChangeAnswer(item.number, e.target.value)}
                               className="w-[110px] h-5.5 border border-gray-300 text-center font-mono font-bold text-[10px] focus:border-rose-500 focus:outline-hidden"
                             />
@@ -340,18 +428,18 @@ export default function OmrLayout({
             
             {/* 문항 헤더 */}
             <div className="absolute top-3 left-4 flex items-center gap-2">
-              <span className={`text-sm font-black ${palette.solidText}`}>{answersList[mobileActiveIndex].number}번 문항</span>
+              <span className={`text-sm font-black ${palette.solidText}`}>{answersList[activeIndex].number}번 문항</span>
               {mode === "create" && onChangeKind && (
                 <button
                   type="button"
                   onClick={() => {
-                    const item = answersList[mobileActiveIndex];
+                    const item = answersList[activeIndex];
                     const nextKind = item.kind === "choice" ? "short" : "choice";
                     onChangeKind(item.number, nextKind);
                   }}
                   className="text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-gray-600 px-1.5 py-0.5 rounded cursor-pointer"
                 >
-                  {answersList[mobileActiveIndex].kind === "choice" ? "객관식" : "단답형"} 스위치
+                  {answersList[activeIndex].kind === "choice" ? "객관식" : "단답형"} 스위치
                 </button>
               )}
             </div>
@@ -359,7 +447,7 @@ export default function OmrLayout({
             {/* 마킹 카드 알리미 뱃지 (채점 완료 모드일 때 큼직하게 표출) */}
             {isGraded && mode === "grading" && (
               <div className="absolute top-3 right-4 font-black">
-                {userAnswers[answersList[mobileActiveIndex].number]?.trim() === answersList[mobileActiveIndex].answer.trim() ? (
+                {userAnswers[answersList[activeIndex].number]?.trim() === answersList[activeIndex].answer.trim() ? (
                   <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300 text-xs">O 정답</span>
                 ) : (
                   <span className="text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-300 text-xs">X 오답</span>
@@ -369,18 +457,18 @@ export default function OmrLayout({
 
             {/* 실제 타겟 기입 버튼 세트 */}
             <div className="w-full flex justify-center py-6 mt-2">
-              {answersList[mobileActiveIndex].kind === "choice" ? (
+              {answersList[activeIndex].kind === "choice" ? (
                 <div className="flex gap-2.5">
                   {[1, 2, 3, 4, 5].map((val) => {
                     const valStr = String(val);
-                    const isSelected = (userAnswers[answersList[mobileActiveIndex].number] ?? "") === valStr;
+                    const isSelected = (userAnswers[answersList[activeIndex].number] ?? "") === valStr;
 
                     return (
                       <button
                         key={val}
                         type="button"
                         disabled={mode === "grading" && isGraded}
-                        onClick={() => handleMobileSelection(answersList[mobileActiveIndex].number, isSelected ? "" : valStr)}
+                        onClick={() => handleMobileSelection(answersList[activeIndex].number, isSelected ? "" : valStr)}
                         className={`w-11 h-11 rounded-full border-2 flex items-center justify-center text-sm font-black transition cursor-pointer ${
                           isSelected
                             ? mode === "create"
@@ -398,10 +486,10 @@ export default function OmrLayout({
                 <div className="w-full max-w-xs">
                   <input
                     type="text"
-                    value={userAnswers[answersList[mobileActiveIndex].number] ?? ""}
+                    value={userAnswers[answersList[activeIndex].number] ?? ""}
                     disabled={mode === "grading" && isGraded}
                     placeholder="단답 정답 입력"
-                    onChange={(e) => onChangeAnswer(answersList[mobileActiveIndex].number, e.target.value)}
+                    onChange={(e) => onChangeAnswer(answersList[activeIndex].number, e.target.value)}
                     className="w-full h-11 border-2 border-slate-400 text-center font-mono font-bold text-md focus:border-rose-500 focus:outline-hidden bg-slate-50"
                   />
                 </div>
@@ -412,7 +500,7 @@ export default function OmrLayout({
             <div className="w-full flex items-center justify-between border-t border-gray-100 pt-4 mt-auto">
               <button
                 type="button"
-                disabled={mobileActiveIndex === 0}
+                disabled={activeIndex === 0}
                 onClick={() => setMobileActiveIndex((prev) => Math.max(0, prev - 1))}
                 className="text-xs font-bold bg-white text-gray-700 px-3 py-1.5 border border-gray-300 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer rounded"
               >
@@ -429,7 +517,7 @@ export default function OmrLayout({
 
               <button
                 type="button"
-                disabled={mobileActiveIndex === answersList.length - 1}
+                disabled={activeIndex === answersList.length - 1}
                 onClick={() => setMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1))}
                 className="text-xs font-bold bg-white text-gray-700 px-3 py-1.5 border border-gray-300 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer rounded"
               >
@@ -447,7 +535,7 @@ export default function OmrLayout({
               const val = userAnswers[item.number] ?? "";
               const isFilled = val.trim() !== "";
               const isCorrect = val.trim() === item.answer.trim();
-              const isCurrent = mobileActiveIndex === idx;
+              const isCurrent = activeIndex === idx;
 
               return (
                 <button

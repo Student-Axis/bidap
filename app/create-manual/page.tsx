@@ -15,6 +15,25 @@ type ExtractedAnswer = {
   column: number;
 };
 
+type SheetPurpose = "workbook" | "mock" | "exam";
+type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
+type ExamPointMode = "one" | "two" | "three" | "custom";
+
+const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string; count: number }> = [
+  { value: "korean", label: "국어", count: 45 },
+  { value: "math", label: "수학", count: 30 },
+  { value: "english", label: "영어", count: 45 },
+  { value: "history", label: "한국사", count: 20 },
+  { value: "inquiry", label: "탐구", count: 20 },
+];
+
+const EXAM_POINT_MODE_LABELS: Record<ExamPointMode, string> = {
+  one: "전체 1점",
+  two: "전체 2점",
+  three: "전체 3점",
+  custom: "문항별 직접 입력",
+};
+
 // 눈이 편안한 Slate-Charcoal 차콜 블랙 톤 고정 테마
 const BLACK_OMR_THEME = {
   primary: "border-[#1e293b] text-[#1e293b]", // 차콜 테두리 및 텍스트
@@ -46,6 +65,55 @@ function buildManualAnswers(count: number, previous: ExtractedAnswer[] = []) {
   return nextList;
 }
 
+function applyMockSubjectRules(answers: ExtractedAnswer[], subject: MockSubject) {
+  return answers.map((item) => {
+    if (subject === "math") {
+      return {
+        ...item,
+        kind: item.number >= 22 && item.number <= 30 ? ("short" as const) : ("choice" as const),
+        answer:
+          item.number >= 22 && item.number <= 30
+            ? item.answer
+            : /^[1-5]$/.test(item.answer)
+              ? item.answer
+              : "",
+      };
+    }
+
+    return {
+      ...item,
+      kind: "choice" as const,
+      answer: /^[1-5]$/.test(item.answer) ? item.answer : "",
+    };
+  });
+}
+
+function getPointByMode(mode: Exclude<ExamPointMode, "custom">) {
+  return {
+    one: 1,
+    two: 2,
+    three: 3,
+  }[mode];
+}
+
+function buildUniformScorePoints(answers: ExtractedAnswer[], point: number) {
+  return Object.fromEntries(answers.map((item) => [item.number, point]));
+}
+
+function syncExamScorePoints(
+  answers: ExtractedAnswer[],
+  mode: ExamPointMode,
+  previous: Record<number, number> = {},
+) {
+  if (mode !== "custom") {
+    return buildUniformScorePoints(answers, getPointByMode(mode));
+  }
+
+  return Object.fromEntries(
+    answers.map((item) => [item.number, previous[item.number] ?? 1]),
+  );
+}
+
 export default function CreateManualPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -56,6 +124,13 @@ export default function CreateManualPage() {
   const [manualAnswers, setManualAnswers] = useState<ExtractedAnswer[]>(() => buildManualAnswers(40));
   const [period, setPeriod] = useState("1");
   const [subject, setSubject] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [purpose, setPurpose] = useState<SheetPurpose>("workbook");
+  const [mockSubject, setMockSubject] = useState<MockSubject>("math");
+  const [examPointMode, setExamPointMode] = useState<ExamPointMode>("one");
+  const [examScorePoints, setExamScorePoints] = useState<Record<number, number>>(() =>
+    buildUniformScorePoints(buildManualAnswers(40), 1),
+  );
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -71,8 +146,44 @@ export default function CreateManualPage() {
 
   const handleQuestionCountChange = (count: number) => {
     const nextCount = Math.max(1, count);
+    const nextAnswers = buildManualAnswers(nextCount, manualAnswers);
+    const ruledAnswers = purpose === "mock"
+      ? applyMockSubjectRules(nextAnswers, mockSubject)
+      : nextAnswers;
+
     setManualCount(nextCount);
-    setManualAnswers((prev) => buildManualAnswers(nextCount, prev));
+    setManualAnswers(ruledAnswers);
+    if (purpose === "exam") {
+      setExamScorePoints((points) => syncExamScorePoints(ruledAnswers, examPointMode, points));
+    }
+  };
+
+  const handlePurposeChange = (nextPurpose: SheetPurpose) => {
+    setPurpose(nextPurpose);
+    if (nextPurpose === "mock") {
+      handleMockSubjectChange(mockSubject);
+    } else if (nextPurpose === "exam") {
+      setExamScorePoints((points) => syncExamScorePoints(manualAnswers, examPointMode, points));
+    }
+  };
+
+  const handleMockSubjectChange = (nextSubject: MockSubject) => {
+    setMockSubject(nextSubject);
+    const preset = MOCK_SUBJECTS.find((item) => item.value === nextSubject) ?? MOCK_SUBJECTS[1];
+    setSubject(preset.label);
+    setManualCount(preset.count);
+    setManualAnswers((prev) => applyMockSubjectRules(buildManualAnswers(preset.count, prev), nextSubject));
+  };
+
+  const applyExamPointMode = (mode: ExamPointMode) => {
+    setExamPointMode(mode);
+    setExamScorePoints((points) => syncExamScorePoints(manualAnswers, mode, points));
+  };
+
+  const updateExamScorePoint = (questionNumber: number, point: number) => {
+    const safePoint = Math.max(0, point);
+    setExamPointMode("custom");
+    setExamScorePoints((prev) => ({ ...prev, [questionNumber]: safePoint }));
   };
 
   const userAnswersMap = useMemo(() => {
@@ -83,8 +194,13 @@ export default function CreateManualPage() {
     return map;
   }, [manualAnswers]);
 
+  const examPerfectScore = useMemo(
+    () => manualAnswers.reduce((total, item) => total + (examScorePoints[item.number] ?? 0), 0),
+    [examScorePoints, manualAnswers],
+  );
+
   const handleSaveManualSheet = async () => {
-    if (!user) return;
+    if (!user || saving) return;
     if (!manualTitle.trim()) {
       alert("성명란에 시험지 명칭을 기입해 주세요.");
       return;
@@ -99,22 +215,37 @@ export default function CreateManualPage() {
       return;
     }
 
+    setSaving(true);
     try {
       const sheetPayload = {
         title: manualTitle,
         pageLabel: subject.trim(),
         columns: Math.ceil(manualAnswers.length / 20),
         answers: manualAnswers,
-        warnings: [`교시: ${period}교시 · 직접 수동 기입한 정답지 양식입니다.`],
+        warnings: [
+          `용도: ${purpose === "workbook" ? "문제집" : purpose === "mock" ? "모의고사" : "시험지"}`,
+          purpose === "mock"
+            ? `모의고사 과목: ${MOCK_SUBJECTS.find((item) => item.value === mockSubject)?.label ?? subject}`
+            : `교시: ${period}교시 · 직접 수동 기입한 정답지 양식입니다.`,
+          purpose === "mock" && mockSubject === "math"
+            ? "수학 모의고사 규칙에 따라 22~30번을 단답형으로 자동 설정했습니다."
+            : "",
+          purpose === "exam"
+            ? `시험지 기본 배점: ${EXAM_POINT_MODE_LABELS[examPointMode]} · 총점 ${examPerfectScore}점`
+            : "",
+        ].filter(Boolean),
+        purpose,
+        mockSubject: purpose === "mock" ? mockSubject : undefined,
+        defaultScorePoints: purpose === "exam" ? examScorePoints : undefined,
         userId: user.uid,
       };
 
       const result = await saveAnswerSheet(sheetPayload);
-      alert("정답지 등록이 완료되었습니다.");
       router.push(`/grading/${result.id}`);
     } catch (error) {
       console.error(error);
       alert("저장 과정에서 에러가 발생했습니다.");
+      setSaving(false);
     }
   };
 
@@ -122,6 +253,14 @@ export default function CreateManualPage() {
 
   return (
     <main className="min-h-screen bg-[#f1f2ec] p-4 lg:p-8 flex flex-col items-center">
+      {saving && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#f7f8f4]/90">
+          <div className="flex flex-col items-center gap-4">
+            <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#cfd7cc] border-t-[#214832]" />
+            <p className="text-sm font-black text-[#214832]">정답지를 저장하고 채점 화면으로 이동 중...</p>
+          </div>
+        </div>
+      )}
       <div className="w-full max-w-7xl mb-4 bg-white border border-[#cfd7cc] p-4 flex items-center justify-between shadow-xs">
         <div>
           <h2 className="text-md font-black text-[#101612]">✍️ 수동 OMR 정답 마킹 설정</h2>
@@ -133,6 +272,98 @@ export default function CreateManualPage() {
         >
           대시보드로 가기
         </button>
+      </div>
+
+      <div className="mb-4 grid w-full max-w-7xl gap-3 border border-[#cfd7cc] bg-white p-4 shadow-xs sm:grid-cols-[1fr_1fr]">
+        <div>
+          <p className="text-xs font-black text-[#566158]">정답지 용도</p>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {[
+              ["workbook", "문제집"],
+              ["mock", "모의고사"],
+              ["exam", "시험지"],
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => handlePurposeChange(value as SheetPurpose)}
+                className={`h-10 border text-xs font-black transition ${
+                  purpose === value
+                    ? "border-[#214832] bg-[#214832] text-white"
+                    : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {purpose === "mock" ? (
+          <div>
+            <p className="text-xs font-black text-[#566158]">모의고사 과목</p>
+            <select
+              value={mockSubject}
+              onChange={(event) => handleMockSubjectChange(event.target.value as MockSubject)}
+              className="mt-2 h-10 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-black text-[#1e293b] focus:outline-hidden"
+            >
+              {MOCK_SUBJECTS.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label} · {item.count}문항
+                </option>
+              ))}
+            </select>
+            {mockSubject === "math" && (
+              <p className="mt-2 text-[11px] font-semibold text-[#214832]">
+                수학은 1~21번 객관식, 22~30번 단답형으로 자동 설정됩니다.
+              </p>
+            )}
+          </div>
+        ) : purpose === "exam" ? (
+          <div>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs font-black text-[#566158]">시험지 기본 배점</p>
+              <span className="text-xs font-black text-[#214832]">총점 {examPerfectScore}점</span>
+            </div>
+            <select
+              value={examPointMode}
+              onChange={(event) => applyExamPointMode(event.target.value as ExamPointMode)}
+              className="mt-2 h-10 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-xs font-black text-[#1e293b] focus:outline-hidden"
+            >
+              {Object.entries(EXAM_POINT_MODE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            {examPointMode === "custom" && (
+              <div className="mt-3 grid max-h-32 grid-cols-5 gap-2 overflow-y-auto pr-1 sm:grid-cols-6 lg:grid-cols-8">
+                {manualAnswers.map((item) => (
+                  <label
+                    key={item.number}
+                    className="grid grid-cols-[1fr_42px] items-center gap-1 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1"
+                  >
+                    <span className="font-mono text-[11px] font-black text-[#566158]">
+                      {item.number}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={examScorePoints[item.number] ?? 1}
+                      onChange={(event) => updateExamScorePoint(item.number, Number(event.target.value))}
+                      className="h-7 w-full border border-[#cbd5e1] bg-white text-center text-xs font-black focus:outline-hidden"
+                      aria-label={`${item.number}번 배점`}
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center border border-dashed border-[#cfd7cc] bg-[#fbfcfa] px-3 text-xs font-semibold text-[#667067]">
+            문제집은 한 문제씩 입력하고 바로 채점하는 흐름에 적합합니다.
+          </div>
+        )}
       </div>
 
       <OmrLayout

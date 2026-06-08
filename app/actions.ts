@@ -12,6 +12,9 @@ type StoredAnswer = {
   column: number;
 };
 
+type SheetPurpose = "workbook" | "mock" | "exam";
+type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
+
 function getDb() {
   if (!databaseUrl) {
     throw new Error("DATABASE_URL 환경 변수가 유실되었습니다. .env.local을 검수하세요.");
@@ -42,6 +45,9 @@ async function ensureTables() {
       answers JSONB NOT NULL,
       warnings JSONB,
       ocr_text TEXT,
+      purpose VARCHAR(20) DEFAULT 'workbook',
+      mock_subject VARCHAR(20),
+      default_score_points JSONB,
       user_id VARCHAR(128) NOT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT fk_sheet_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -55,11 +61,32 @@ async function ensureTables() {
       user_id VARCHAR(128) NOT NULL,
       sheet_id INTEGER NOT NULL,
       user_answers JSONB NOT NULL, -- { "1": "3", "2": "5" } 형태의 유저 답안 마킹 정보
+      score_points JSONB,
       is_graded BOOLEAN DEFAULT FALSE,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT fk_progress_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       CONSTRAINT fk_progress_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE
     );
+  `;
+
+  await sql`
+    ALTER TABLE user_progress
+    ADD COLUMN IF NOT EXISTS score_points JSONB;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS purpose VARCHAR(20) DEFAULT 'workbook';
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS mock_subject VARCHAR(20);
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS default_score_points JSONB;
   `;
 }
 
@@ -84,6 +111,9 @@ export async function saveAnswerSheet(data: {
   answers: StoredAnswer[];
   warnings: string[];
   ocrText?: string;
+  purpose?: SheetPurpose;
+  mockSubject?: MockSubject;
+  defaultScorePoints?: Record<number, number>;
   userId: string;
 }) {
   await ensureTables();
@@ -97,7 +127,7 @@ export async function saveAnswerSheet(data: {
   `;
 
   const result = await sql`
-    INSERT INTO answer_sheets (title, page_label, columns, answers, warnings, ocr_text, user_id)
+    INSERT INTO answer_sheets (title, page_label, columns, answers, warnings, ocr_text, purpose, mock_subject, default_score_points, user_id)
     VALUES (
       ${data.title}, 
       ${data.pageLabel}, 
@@ -105,9 +135,12 @@ export async function saveAnswerSheet(data: {
       ${JSON.stringify(data.answers)}, 
       ${JSON.stringify(data.warnings)}, 
       ${data.ocrText || null}, 
+      ${data.purpose ?? "workbook"},
+      ${data.mockSubject ?? null},
+      ${data.defaultScorePoints ? JSON.stringify(data.defaultScorePoints) : null},
       ${data.userId}
     )
-    RETURNING id, title, page_label as "pageLabel", columns, answers, warnings, ocr_text as "ocrText", user_id as "userId", created_at as "createdAt"
+    RETURNING id, title, page_label as "pageLabel", columns, answers, warnings, ocr_text as "ocrText", purpose, mock_subject as "mockSubject", default_score_points as "defaultScorePoints", user_id as "userId", created_at as "createdAt"
   `;
 
   return result[0];
@@ -119,10 +152,32 @@ export async function getUserSheets(userId: string) {
   const sql = getDb();
 
   const rows = await sql`
-    SELECT id, title, page_label as "pageLabel", columns, answers, warnings, ocr_text as "ocrText", user_id as "userId", created_at as "createdAt"
-    FROM answer_sheets
-    WHERE user_id = ${userId}
-    ORDER BY created_at DESC
+    SELECT
+      s.id,
+      s.title,
+      s.page_label as "pageLabel",
+      s.columns,
+      s.answers,
+      s.warnings,
+      s.ocr_text as "ocrText",
+      CASE
+        WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
+        WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
+        WHEN s.warnings::text LIKE '%문제집%' THEN 'workbook'
+        ELSE COALESCE(s.purpose, 'workbook')
+      END as "purpose",
+      s.mock_subject as "mockSubject",
+      s.default_score_points as "defaultScorePoints",
+      s.user_id as "userId",
+      s.created_at as "createdAt",
+      p.user_answers as "userAnswers",
+      COALESCE(p.is_graded, false) as "isGraded",
+      p.updated_at as "progressUpdatedAt"
+    FROM answer_sheets s
+    LEFT JOIN user_progress p
+      ON p.sheet_id = s.id AND p.user_id = ${userId}
+    WHERE s.user_id = ${userId}
+    ORDER BY COALESCE(p.updated_at, s.created_at) DESC
   `;
 
   return rows;
@@ -134,19 +189,77 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
   const sql = getDb();
 
   await sql`
-    DELETE FROM answer_sheets 
-    WHERE id = ${sheetId} AND user_id = ${userId}
+    DELETE FROM user_progress
+    WHERE sheet_id = ${sheetId} AND user_id = ${userId}
   `;
+
+  const result = await sql`
+    DELETE FROM answer_sheets
+    WHERE id = ${sheetId} AND user_id = ${userId}
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("삭제할 정답지를 찾지 못했거나 삭제 권한이 없습니다.");
+  }
 
   return { success: true };
 }
 
-// 5. 마킹 진행 상황 세이브 (user_progress 전용 테이블 업서트)
+// 5. 기존 정답지 수정
+export async function updateAnswerSheet(
+  sheetId: number,
+  data: {
+    title: string;
+    pageLabel: string;
+    columns: number;
+    answers: StoredAnswer[];
+    warnings: string[];
+    ocrText?: string;
+    purpose?: SheetPurpose;
+    mockSubject?: MockSubject;
+    defaultScorePoints?: Record<number, number> | null;
+    userId: string;
+  }
+) {
+  await ensureTables();
+  const sql = getDb();
+
+  const result = await sql`
+    UPDATE answer_sheets
+    SET
+      title = ${data.title},
+      page_label = ${data.pageLabel},
+      columns = ${data.columns},
+      answers = ${JSON.stringify(data.answers)},
+      warnings = ${JSON.stringify(data.warnings)},
+      ocr_text = ${data.ocrText || null},
+      purpose = ${data.purpose ?? "workbook"},
+      mock_subject = ${data.mockSubject ?? null},
+      default_score_points = ${data.defaultScorePoints ? JSON.stringify(data.defaultScorePoints) : null}
+    WHERE id = ${sheetId} AND user_id = ${data.userId}
+    RETURNING id, title, page_label as "pageLabel", columns, answers, warnings, ocr_text as "ocrText", purpose, mock_subject as "mockSubject", default_score_points as "defaultScorePoints", user_id as "userId", created_at as "createdAt"
+  `;
+
+  if (result.length === 0) {
+    throw new Error("수정할 정답지를 찾지 못했거나 수정 권한이 없습니다.");
+  }
+
+  await sql`
+    DELETE FROM user_progress
+    WHERE sheet_id = ${sheetId} AND user_id = ${data.userId}
+  `;
+
+  return result[0];
+}
+
+// 6. 마킹 진행 상황 세이브 (user_progress 전용 테이블 업서트)
 export async function saveUserProgress(
   userId: string,
   sheetId: number,
   userAnswers: Record<number, string>,
-  isGraded: boolean
+  isGraded: boolean,
+  scorePoints?: Record<number, number>
 ) {
   await ensureTables();
   const sql = getDb();
@@ -160,18 +273,20 @@ export async function saveUserProgress(
   `;
 
   await sql`
-    INSERT INTO user_progress (id, user_id, sheet_id, user_answers, is_graded, updated_at)
+    INSERT INTO user_progress (id, user_id, sheet_id, user_answers, score_points, is_graded, updated_at)
     VALUES (
       ${progressId}, 
       ${userId}, 
       ${sheetId}, 
       ${JSON.stringify(userAnswers)}, 
+      ${scorePoints ? JSON.stringify(scorePoints) : null},
       ${isGraded}, 
       CURRENT_TIMESTAMP
     )
     ON CONFLICT (id) 
     DO UPDATE SET 
       user_answers = EXCLUDED.user_answers,
+      score_points = COALESCE(EXCLUDED.score_points, user_progress.score_points),
       is_graded = EXCLUDED.is_graded,
       updated_at = CURRENT_TIMESTAMP
   `;
@@ -179,14 +294,14 @@ export async function saveUserProgress(
   return { success: true };
 }
 
-// 6. 마킹 진행 상황 로드 (user_progress 전용 테이블 조회)
+// 7. 마킹 진행 상황 로드 (user_progress 전용 테이블 조회)
 export async function getUserProgress(userId: string, sheetId: number) {
   await ensureTables();
   const sql = getDb();
   const progressId = `${userId}_${sheetId}`;
 
   const rows = await sql`
-    SELECT user_answers as "userAnswers", is_graded as "isGraded"
+    SELECT user_answers as "userAnswers", score_points as "scorePoints", is_graded as "isGraded"
     FROM user_progress
     WHERE id = ${progressId}
   `;

@@ -23,6 +23,42 @@ type ScanResult = {
   ocrText?: string;
 };
 
+type SheetPurpose = "workbook" | "mock" | "exam";
+type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
+
+const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string }> = [
+  { value: "korean", label: "국어" },
+  { value: "math", label: "수학" },
+  { value: "english", label: "영어" },
+  { value: "history", label: "한국사" },
+  { value: "inquiry", label: "탐구" },
+];
+
+function applySheetPurposeRules(
+  answers: ExtractedAnswer[],
+  purpose: SheetPurpose,
+  mockSubject: MockSubject,
+) {
+  if (purpose !== "mock") {
+    return answers;
+  }
+
+  if (mockSubject === "math") {
+    return answers.map((item) => ({
+      ...item,
+      kind:
+        item.number >= 22 && item.number <= 30
+          ? ("short" as const)
+          : ("choice" as const),
+    }));
+  }
+
+  return answers.map((item) => ({
+    ...item,
+    kind: "choice" as const,
+  }));
+}
+
 export default function CreateOcrPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -34,6 +70,9 @@ export default function CreateOcrPage() {
   const [ocrResult, setOcrResult] = useState<ScanResult | null>(null);
   const [ocrPreviewUrl, setOcrPreviewUrl] = useState<string | null>(null);
   const [ocrTitleInput, setOcrTitleInput] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [purpose, setPurpose] = useState<SheetPurpose>("workbook");
+  const [mockSubject, setMockSubject] = useState<MockSubject>("math");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -89,29 +128,46 @@ export default function CreateOcrPage() {
   };
 
   const handleSaveOcrSheet = async () => {
-    if (!user || !ocrResult) return;
+    if (!user || !ocrResult || saving) return;
     if (!ocrTitleInput.trim()) {
       alert("정답지 타이틀 명칭을 기입해 주세요.");
       return;
     }
 
+    setSaving(true);
     try {
+      const normalizedAnswers = applySheetPurposeRules(
+        ocrResult.answers,
+        purpose,
+        mockSubject,
+      );
+      const selectedSubject =
+        MOCK_SUBJECTS.find((item) => item.value === mockSubject)?.label ?? ocrResult.pageLabel;
       const sheetPayload = {
         title: ocrTitleInput,
-        pageLabel: ocrResult.pageLabel,
+        pageLabel: purpose === "mock" ? selectedSubject : ocrResult.pageLabel,
         columns: ocrResult.columns,
-        answers: ocrResult.answers,
-        warnings: ocrResult.warnings,
+        answers: normalizedAnswers,
+        warnings: [
+          ...ocrResult.warnings,
+          `용도: ${purpose === "workbook" ? "문제집" : purpose === "mock" ? "모의고사" : "시험지"}`,
+          purpose === "mock" ? `모의고사 과목: ${selectedSubject}` : "",
+          purpose === "mock" && mockSubject === "math"
+            ? "수학 모의고사 규칙에 따라 22~30번을 단답형으로 자동 설정했습니다."
+            : "",
+        ].filter(Boolean),
         ocrText: ocrResult.ocrText,
+        purpose,
+        mockSubject: purpose === "mock" ? mockSubject : undefined,
         userId: user.uid,
       };
 
       const result = await saveAnswerSheet(sheetPayload);
-      alert("Neon 데이터베이스에 성공적으로 저장되었습니다.");
       router.push(`/grading/${result.id}`);
     } catch (e) {
       console.error(e);
       alert("저장 오류가 발생했습니다.");
+      setSaving(false);
     }
   };
 
@@ -119,6 +175,14 @@ export default function CreateOcrPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f8f4] py-8 px-4 sm:px-6 lg:px-8">
+      {saving && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#f7f8f4]/90">
+          <div className="flex flex-col items-center gap-4">
+            <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#cfd7cc] border-t-[#214832]" />
+            <p className="text-sm font-black text-[#214832]">정답지를 저장하고 채점 화면으로 이동 중...</p>
+          </div>
+        </div>
+      )}
       <div className="mx-auto max-w-4xl">
         <div className="mb-6 flex items-center justify-between">
           <h2 className="text-xl font-bold">📷 정답 지면 OCR 인식</h2>
@@ -188,6 +252,54 @@ export default function CreateOcrPage() {
                   />
 
                   <div className="mt-4 border-t border-[#dfe4dc] pt-3">
+                    <p className="text-xs font-black text-[#566158]">정답지 용도</p>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      {[
+                        ["workbook", "문제집"],
+                        ["mock", "모의고사"],
+                        ["exam", "시험지"],
+                      ].map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => setPurpose(value as SheetPurpose)}
+                          className={`h-9 border text-[11px] font-black transition ${
+                            purpose === value
+                              ? "border-[#214832] bg-[#214832] text-white"
+                              : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {purpose === "mock" && (
+                      <>
+                        <label className="mt-3 block text-xs font-black text-[#566158]">
+                          모의고사 과목
+                        </label>
+                        <select
+                          value={mockSubject}
+                          onChange={(event) => setMockSubject(event.target.value as MockSubject)}
+                          className="mt-1 h-9 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-black text-[#1e293b] focus:outline-hidden"
+                        >
+                          {MOCK_SUBJECTS.map((item) => (
+                            <option key={item.value} value={item.value}>
+                              {item.label}
+                            </option>
+                          ))}
+                        </select>
+                        {mockSubject === "math" && (
+                          <p className="mt-2 text-[11px] font-semibold text-[#214832]">
+                            저장 시 22~30번이 단답형으로 보정됩니다.
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="mt-4 border-t border-[#dfe4dc] pt-3">
                     <p className="text-xs font-semibold text-[#566158]">확인 문항 개수: {ocrResult.answers.length}개</p>
                     <div className="mt-2 max-h-[160px] overflow-y-auto border border-[#dfe4dc] p-2 bg-[#fbfcfa] grid grid-cols-4 gap-1">
                       {ocrResult.answers.map((item) => (
@@ -207,7 +319,8 @@ export default function CreateOcrPage() {
             {ocrResult && (
               <button
                 onClick={handleSaveOcrSheet}
-                className="mt-6 h-11 bg-[#214832] hover:bg-[#153021] text-white text-xs font-bold cursor-pointer"
+                disabled={saving}
+                className="mt-6 h-11 bg-[#214832] hover:bg-[#153021] text-white text-xs font-bold cursor-pointer disabled:cursor-wait disabled:opacity-70"
               >
                 정답 정보를 저장하고 OMR 채점 패널 활성화
               </button>
