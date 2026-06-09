@@ -164,12 +164,16 @@ export default function DashboardPage() {
 
   const handleDelete = async (sheetId: number, event: React.MouseEvent) => {
     event.stopPropagation();
+    if (!Number.isFinite(sheetId)) {
+      alert("삭제할 정답지 ID를 확인하지 못했습니다. 화면을 새로고침한 뒤 다시 시도해 주세요.");
+      return;
+    }
     if (!user || !confirm("정답지를 완전히 소거하시겠습니까? 관련된 사용자의 채점 진척 정보 또한 함께 일괄 삭제됩니다.")) return;
     setDeletingSheetId(sheetId);
     try {
       await deleteAnswerSheet(sheetId, user.uid);
       setMySheets((prev) => prev.filter((sheet) => sheet.id !== sheetId));
-      await loadUserSheets(user.uid);
+      void loadUserSheets(user.uid);
     } catch (e) {
       console.error(e);
       alert(e instanceof Error ? e.message : "삭제 과정에서 오류가 발생했습니다.");
@@ -247,7 +251,12 @@ export default function DashboardPage() {
           </button>
           <button
             type="button"
-            onClick={(event) => handleDelete(sheet.id as number, event)}
+            onClick={(event) => {
+              if (sheet.id !== undefined) {
+                void handleDelete(sheet.id, event);
+              }
+            }}
+            aria-label={`${sheet.title} 삭제`}
             disabled={deletingSheetId === sheet.id}
             className="h-11 px-2 text-xs font-bold text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:text-[11px]"
           >

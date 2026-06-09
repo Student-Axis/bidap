@@ -17,6 +17,7 @@ type ExtractedAnswer = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
+type ExamPointMode = "one" | "two" | "three" | "custom";
 
 type ScanResult = {
   id?: number;
@@ -38,6 +39,50 @@ const BLACK_OMR_THEME = {
   solidText: "text-[#1e293b]",
   cellBorder: "border-[#cbd5e1]",
 };
+
+const EXAM_POINT_MODE_LABELS: Record<ExamPointMode, string> = {
+  one: "전체 1점",
+  two: "전체 2점",
+  three: "전체 3점",
+  custom: "문항별 직접 입력",
+};
+
+function getPointByMode(mode: Exclude<ExamPointMode, "custom">) {
+  return {
+    one: 1,
+    two: 2,
+    three: 3,
+  }[mode];
+}
+
+function buildUniformScorePoints(answers: ExtractedAnswer[], point: number) {
+  return Object.fromEntries(answers.map((item) => [item.number, point]));
+}
+
+function syncExamScorePoints(
+  answers: ExtractedAnswer[],
+  mode: ExamPointMode,
+  previous: Record<number, number> = {},
+) {
+  if (mode !== "custom") {
+    return buildUniformScorePoints(answers, getPointByMode(mode));
+  }
+
+  return Object.fromEntries(
+    answers.map((item) => [item.number, previous[item.number] ?? 1]),
+  );
+}
+
+function inferExamPointMode(
+  answers: ExtractedAnswer[],
+  points: Record<number, number>,
+): ExamPointMode {
+  const values = answers.map((item) => points[item.number]);
+  if (values.length > 0 && values.every((point) => point === 1)) return "one";
+  if (values.length > 0 && values.every((point) => point === 2)) return "two";
+  if (values.length > 0 && values.every((point) => point === 3)) return "three";
+  return "custom";
+}
 
 function buildEditedAnswers(
   count: number,
@@ -80,6 +125,8 @@ export default function EditAnswerSheetPage() {
   const [questionCount, setQuestionCount] = useState(1);
   const [startNumber, setStartNumber] = useState(1);
   const [answers, setAnswers] = useState<ExtractedAnswer[]>([]);
+  const [examPointMode, setExamPointMode] = useState<ExamPointMode>("one");
+  const [examScorePoints, setExamScorePoints] = useState<Record<number, number>>({});
 
   const loadSheet = useCallback(
     async (uid: string, sheetId: number) => {
@@ -101,6 +148,14 @@ export default function EditAnswerSheetPage() {
         setAnswers(sortedAnswers);
         setQuestionCount(sortedAnswers.length || 1);
         setStartNumber(sortedAnswers[0]?.number ?? 1);
+        const initialScorePoints =
+          target.purpose === "exam"
+            ? syncExamScorePoints(sortedAnswers, "custom", target.defaultScorePoints ?? {})
+            : {};
+        setExamScorePoints(initialScorePoints);
+        if (target.purpose === "exam") {
+          setExamPointMode(inferExamPointMode(sortedAnswers, initialScorePoints));
+        }
       } catch (error) {
         console.error(error);
         alert("정답지 정보를 불러오지 못했습니다.");
@@ -138,15 +193,39 @@ export default function EditAnswerSheetPage() {
 
   const handleQuestionCountChange = (count: number) => {
     const nextCount = Math.max(1, count);
+    const nextAnswers = buildEditedAnswers(nextCount, answers, startNumber);
     setQuestionCount(nextCount);
-    setAnswers((prev) => buildEditedAnswers(nextCount, prev, startNumber));
+    setAnswers(nextAnswers);
+    if ((sheet?.purpose ?? "workbook") === "exam") {
+      setExamScorePoints((points) => syncExamScorePoints(nextAnswers, examPointMode, points));
+    }
   };
 
   const handleStartNumberChange = (nextStart: number) => {
     const safeStart = Math.max(1, nextStart);
+    const nextAnswers = buildEditedAnswers(questionCount, answers, safeStart);
     setStartNumber(safeStart);
-    setAnswers((prev) => buildEditedAnswers(questionCount, prev, safeStart));
+    setAnswers(nextAnswers);
+    if ((sheet?.purpose ?? "workbook") === "exam") {
+      setExamScorePoints((points) => syncExamScorePoints(nextAnswers, examPointMode, points));
+    }
   };
+
+  const applyExamPointMode = (mode: ExamPointMode) => {
+    setExamPointMode(mode);
+    setExamScorePoints((points) => syncExamScorePoints(answers, mode, points));
+  };
+
+  const updateExamScorePoint = (questionNumber: number, point: number) => {
+    const safePoint = Math.max(0, point);
+    setExamPointMode("custom");
+    setExamScorePoints((prev) => ({ ...prev, [questionNumber]: safePoint }));
+  };
+
+  const examPerfectScore = useMemo(
+    () => answers.reduce((total, item) => total + (examScorePoints[item.number] ?? 0), 0),
+    [answers, examScorePoints],
+  );
 
   const handleSave = async () => {
     if (!user || !sheet?.id || saving) return;
@@ -178,7 +257,7 @@ export default function EditAnswerSheetPage() {
         ocrText: sheet.ocrText,
         purpose: sheet.purpose ?? "workbook",
         mockSubject: sheet.mockSubject,
-        defaultScorePoints: sheet.defaultScorePoints,
+        defaultScorePoints: (sheet.purpose ?? "workbook") === "exam" ? examScorePoints : sheet.defaultScorePoints,
         userId: user.uid,
       });
       router.push(`/grading/${sheet.id}?mode=mock`);
@@ -239,6 +318,54 @@ export default function EditAnswerSheetPage() {
           </button>
         </div>
       </div>
+
+      {(sheet?.purpose ?? "workbook") === "exam" && (
+        <section className="mb-4 grid w-full max-w-7xl gap-3 border border-[#cfd7cc] bg-white p-3 shadow-xs sm:grid-cols-[260px_minmax(0,1fr)] lg:p-4">
+          <div>
+            <div className="flex items-center justify-between gap-3 sm:block">
+              <p className="text-xs font-black text-[#566158]">시험지 배점 수정</p>
+              <span className="text-xs font-black text-[#214832] sm:mt-2 sm:block">
+                총점 {examPerfectScore}점
+              </span>
+            </div>
+            <select
+              value={examPointMode}
+              onChange={(event) => applyExamPointMode(event.target.value as ExamPointMode)}
+              className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-sm font-black text-[#1e293b] focus:outline-hidden sm:h-10 sm:text-xs"
+            >
+              {Object.entries(EXAM_POINT_MODE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <p className="text-xs font-black text-[#566158]">문항별 배점</p>
+            <div className="mt-2 grid max-h-44 grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-6 lg:grid-cols-10">
+              {answers.map((item) => (
+                <label
+                  key={item.number}
+                  className="grid grid-cols-[1fr_48px] items-center gap-1 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1"
+                >
+                  <span className="font-mono text-[11px] font-black text-[#566158]">
+                    {item.number}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={examScorePoints[item.number] ?? 1}
+                    onChange={(event) => updateExamScorePoint(item.number, Number(event.target.value))}
+                    className="h-9 w-full border border-[#cbd5e1] bg-white text-center text-sm font-black focus:outline-hidden sm:h-7 sm:text-xs"
+                    aria-label={`${item.number}번 배점`}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       <OmrLayout
         mode="create"

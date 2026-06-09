@@ -188,9 +188,20 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
   await ensureTables();
   const sql = getDb();
 
+  const ownedSheet = await sql`
+    SELECT id
+    FROM answer_sheets
+    WHERE id = ${sheetId} AND user_id = ${userId}
+    LIMIT 1
+  `;
+
+  if (ownedSheet.length === 0) {
+    throw new Error("삭제할 정답지를 찾지 못했거나 삭제 권한이 없습니다.");
+  }
+
   await sql`
     DELETE FROM user_progress
-    WHERE sheet_id = ${sheetId} AND user_id = ${userId}
+    WHERE sheet_id = ${sheetId}
   `;
 
   const result = await sql`
