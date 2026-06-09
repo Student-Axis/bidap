@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { getUserSheets, deleteAnswerSheet } from "@/app/actions";
+import { getUserSheets, deleteAnswerSheet, shareAnswerSheet, unshareAnswerSheet } from "@/app/actions";
 
 type ExtractedAnswer = {
   number: number;
@@ -30,6 +30,9 @@ type ScanResult = {
   purpose?: SheetPurpose;
   mockSubject?: string | null;
   warnings?: string[];
+  isShared?: boolean;
+  shareToken?: string | null;
+  shareBlocked?: boolean;
 };
 
 function getAnsweredCount(sheet: ScanResult) {
@@ -79,6 +82,7 @@ export default function DashboardPage() {
   const [mySheets, setMySheets] = useState<ScanResult[]>([]);
   const [loadingSheets, setLoadingSheets] = useState(false);
   const [deletingSheetId, setDeletingSheetId] = useState<number | null>(null);
+  const [sharingSheetId, setSharingSheetId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
@@ -182,6 +186,41 @@ export default function DashboardPage() {
     }
   };
 
+  const handleShare = async (sheet: ScanResult, event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!user || !sheet.id || sharingSheetId) return;
+
+    setSharingSheetId(sheet.id);
+    try {
+      if (sheet.isShared) {
+        await unshareAnswerSheet(sheet.id, user.uid);
+        setMySheets((prev) =>
+          prev.map((item) =>
+            item.id === sheet.id ? { ...item, isShared: false } : item,
+          ),
+        );
+        alert("공유를 해제했습니다.");
+        return;
+      }
+
+      const result = await shareAnswerSheet(sheet.id, user.uid);
+      const shareToken = String(result.shareToken);
+      const shareUrl = `${window.location.origin}/shared/${shareToken}`;
+      setMySheets((prev) =>
+        prev.map((item) =>
+          item.id === sheet.id ? { ...item, isShared: true, shareToken } : item,
+        ),
+      );
+      await navigator.clipboard?.writeText(shareUrl);
+      alert(`공유 링크를 만들고 클립보드에 복사했습니다.\n${shareUrl}`);
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "공유 처리 중 오류가 발생했습니다.");
+    } finally {
+      setSharingSheetId(null);
+    }
+  };
+
   const handleLogout = async () => {
     if (confirm("로그아웃 하시겠습니까?")) {
       await signOut(auth);
@@ -228,7 +267,15 @@ export default function DashboardPage() {
           <p className="text-right text-[10px] font-bold text-[#667067]">{progressRate}%</p>
         </div>
 
-        <div className="mt-3 grid grid-cols-3 gap-2">
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          <button
+            type="button"
+            onClick={(event) => void handleShare(sheet, event)}
+            disabled={sharingSheetId === sheet.id || sheet.shareBlocked}
+            className="h-11 border border-[#214832] bg-white px-2 text-xs font-bold text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:text-[11px]"
+          >
+            {sharingSheetId === sheet.id ? "처리" : sheet.isShared ? "해제" : "공유"}
+          </button>
           <button
             type="button"
             onClick={(event) => {
@@ -328,7 +375,7 @@ export default function DashboardPage() {
                     OCR 또는 수동 OMR로 채점 기준 답안을 등록합니다.
                   </p>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2 lg:w-[520px]">
+                <div className="grid gap-2 sm:grid-cols-3 lg:w-[640px]">
                   <button
                     onClick={() => router.push("/create-ocr")}
                     className="min-h-14 border border-[#214832] bg-[#fdfefe] px-4 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer"
@@ -343,6 +390,13 @@ export default function DashboardPage() {
                   >
                     <span className="text-xs font-black text-[#101612]">수동 OMR 기입</span>
                     <p className="mt-1 text-[11px] font-semibold text-[#566158]">문제집/모의고사/시험지 생성</p>
+                  </button>
+                  <button
+                    onClick={() => router.push("/shared")}
+                    className="min-h-14 border border-[#cfd7cc] bg-white px-4 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
+                  >
+                    <span className="text-xs font-black text-[#101612]">공유 답지 찾기</span>
+                    <p className="mt-1 text-[11px] font-semibold text-[#566158]">이름 검색 · 링크 · QR</p>
                   </button>
                 </div>
               </div>

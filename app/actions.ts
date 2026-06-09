@@ -1,5 +1,6 @@
 "use server";
 
+import { randomBytes } from "crypto";
 import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -14,6 +15,18 @@ type StoredAnswer = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
+
+function createShareToken() {
+  return randomBytes(9).toString("base64url");
+}
+
+function isAdminEmail(email: string | null | undefined) {
+  const adminEmails = (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  return Boolean(email && adminEmails.includes(email.toLowerCase()));
+}
 
 function getDb() {
   if (!databaseUrl) {
@@ -48,6 +61,10 @@ async function ensureTables() {
       purpose VARCHAR(20) DEFAULT 'workbook',
       mock_subject VARCHAR(20),
       default_score_points JSONB,
+      is_shared BOOLEAN DEFAULT FALSE,
+      share_token VARCHAR(64),
+      share_blocked BOOLEAN DEFAULT FALSE,
+      shared_at TIMESTAMP,
       user_id VARCHAR(128) NOT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT fk_sheet_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -87,6 +104,45 @@ async function ensureTables() {
   await sql`
     ALTER TABLE answer_sheets
     ADD COLUMN IF NOT EXISTS default_score_points JSONB;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS is_shared BOOLEAN DEFAULT FALSE;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS share_token VARCHAR(64);
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS share_blocked BOOLEAN DEFAULT FALSE;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS shared_at TIMESTAMP;
+  `;
+
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_answer_sheets_share_token
+    ON answer_sheets (share_token)
+    WHERE share_token IS NOT NULL;
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS shared_sheet_reports (
+      id SERIAL PRIMARY KEY,
+      sheet_id INTEGER NOT NULL,
+      reporter_user_id VARCHAR(128),
+      reason TEXT NOT NULL,
+      status VARCHAR(20) DEFAULT 'pending',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at TIMESTAMP,
+      CONSTRAINT fk_report_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE
+    );
   `;
 }
 
@@ -168,6 +224,10 @@ export async function getUserSheets(userId: string) {
       END as "purpose",
       s.mock_subject as "mockSubject",
       s.default_score_points as "defaultScorePoints",
+      COALESCE(s.is_shared, false) as "isShared",
+      s.share_token as "shareToken",
+      COALESCE(s.share_blocked, false) as "shareBlocked",
+      s.shared_at as "sharedAt",
       s.user_id as "userId",
       s.created_at as "createdAt",
       p.user_answers as "userAnswers",
@@ -318,4 +378,252 @@ export async function getUserProgress(userId: string, sheetId: number) {
   `;
 
   return rows[0] || null;
+}
+
+export async function shareAnswerSheet(sheetId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  const token = createShareToken();
+
+  const result = await sql`
+    UPDATE answer_sheets
+    SET
+      is_shared = TRUE,
+      share_token = COALESCE(share_token, ${token}),
+      shared_at = COALESCE(shared_at, CURRENT_TIMESTAMP)
+    WHERE id = ${sheetId}
+      AND user_id = ${userId}
+      AND COALESCE(share_blocked, false) = false
+    RETURNING id, title, share_token as "shareToken"
+  `;
+
+  if (result.length === 0) {
+    throw new Error("공유할 정답지를 찾지 못했거나 신고 차단된 정답지입니다.");
+  }
+
+  return result[0];
+}
+
+export async function unshareAnswerSheet(sheetId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  const result = await sql`
+    UPDATE answer_sheets
+    SET is_shared = FALSE
+    WHERE id = ${sheetId} AND user_id = ${userId}
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("공유 해제할 정답지를 찾지 못했거나 권한이 없습니다.");
+  }
+
+  return { success: true };
+}
+
+export async function getSharedSheets(query = "") {
+  await ensureTables();
+  const sql = getDb();
+  const keyword = `%${query.trim()}%`;
+
+  const rows = await sql`
+    SELECT
+      s.id,
+      s.title,
+      s.page_label as "pageLabel",
+      s.answers,
+      s.purpose,
+      s.mock_subject as "mockSubject",
+      s.share_token as "shareToken",
+      s.shared_at as "sharedAt",
+      u.email as "ownerEmail",
+      COUNT(r.id)::int as "reportCount"
+    FROM answer_sheets s
+    LEFT JOIN users u ON u.id = s.user_id
+    LEFT JOIN shared_sheet_reports r ON r.sheet_id = s.id AND r.status = 'pending'
+    WHERE COALESCE(s.is_shared, false) = true
+      AND COALESCE(s.share_blocked, false) = false
+      AND s.share_token IS NOT NULL
+      AND (${query.trim()} = '' OR s.title ILIKE ${keyword} OR s.page_label ILIKE ${keyword})
+    GROUP BY s.id, u.email
+    ORDER BY s.shared_at DESC NULLS LAST, s.created_at DESC
+    LIMIT 60
+  `;
+
+  return rows;
+}
+
+export async function getSharedSheetByToken(token: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  const rows = await sql`
+    SELECT
+      s.id,
+      s.title,
+      s.page_label as "pageLabel",
+      s.columns,
+      s.answers,
+      s.warnings,
+      s.purpose,
+      s.mock_subject as "mockSubject",
+      s.default_score_points as "defaultScorePoints",
+      s.share_token as "shareToken",
+      s.shared_at as "sharedAt",
+      u.email as "ownerEmail"
+    FROM answer_sheets s
+    LEFT JOIN users u ON u.id = s.user_id
+    WHERE s.share_token = ${token}
+      AND COALESCE(s.is_shared, false) = true
+      AND COALESCE(s.share_blocked, false) = false
+    LIMIT 1
+  `;
+
+  return rows[0] ?? null;
+}
+
+export async function cloneSharedSheet(token: string, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${userId}, null)
+    ON CONFLICT (id) DO NOTHING
+  `;
+
+  const result = await sql`
+    INSERT INTO answer_sheets (
+      title,
+      page_label,
+      columns,
+      answers,
+      warnings,
+      ocr_text,
+      purpose,
+      mock_subject,
+      default_score_points,
+      user_id
+    )
+    SELECT
+      CONCAT('[공유] ', title),
+      page_label,
+      columns,
+      answers,
+      warnings,
+      NULL,
+      purpose,
+      mock_subject,
+      default_score_points,
+      ${userId}
+    FROM answer_sheets
+    WHERE share_token = ${token}
+      AND COALESCE(is_shared, false) = true
+      AND COALESCE(share_blocked, false) = false
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("가져올 수 있는 공유 정답지가 없습니다.");
+  }
+
+  return result[0];
+}
+
+export async function reportSharedSheet(token: string, reporterUserId: string | null, reason: string) {
+  await ensureTables();
+  const sql = getDb();
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 4) {
+    throw new Error("신고 사유를 조금 더 구체적으로 입력해 주세요.");
+  }
+
+  const sheets = await sql`
+    SELECT id
+    FROM answer_sheets
+    WHERE share_token = ${token}
+      AND COALESCE(is_shared, false) = true
+    LIMIT 1
+  `;
+
+  if (sheets.length === 0) {
+    throw new Error("신고할 공유 정답지를 찾지 못했습니다.");
+  }
+
+  await sql`
+    INSERT INTO shared_sheet_reports (sheet_id, reporter_user_id, reason)
+    VALUES (${sheets[0].id}, ${reporterUserId}, ${cleanReason})
+  `;
+
+  return { success: true };
+}
+
+export async function getPendingSharedReports(adminEmail: string | null) {
+  if (!isAdminEmail(adminEmail)) {
+    throw new Error("관리자 권한이 없습니다. ADMIN_EMAILS 환경 변수를 확인하세요.");
+  }
+
+  await ensureTables();
+  const sql = getDb();
+
+  return sql`
+    SELECT
+      r.id,
+      r.reason,
+      r.reporter_user_id as "reporterUserId",
+      r.created_at as "createdAt",
+      s.id as "sheetId",
+      s.title,
+      s.page_label as "pageLabel",
+      s.share_token as "shareToken",
+      u.email as "ownerEmail"
+    FROM shared_sheet_reports r
+    JOIN answer_sheets s ON s.id = r.sheet_id
+    LEFT JOIN users u ON u.id = s.user_id
+    WHERE r.status = 'pending'
+    ORDER BY r.created_at DESC
+  `;
+}
+
+export async function blockSharedSheet(adminEmail: string | null, sheetId: number, reportId?: number) {
+  if (!isAdminEmail(adminEmail)) {
+    throw new Error("관리자 권한이 없습니다.");
+  }
+
+  await ensureTables();
+  const sql = getDb();
+
+  await sql`
+    UPDATE answer_sheets
+    SET is_shared = FALSE, share_blocked = TRUE
+    WHERE id = ${sheetId}
+  `;
+
+  if (reportId) {
+    await sql`
+      UPDATE shared_sheet_reports
+      SET status = 'blocked', reviewed_at = CURRENT_TIMESTAMP
+      WHERE id = ${reportId}
+    `;
+  }
+
+  return { success: true };
+}
+
+export async function dismissSharedReport(adminEmail: string | null, reportId: number) {
+  if (!isAdminEmail(adminEmail)) {
+    throw new Error("관리자 권한이 없습니다.");
+  }
+
+  await ensureTables();
+  const sql = getDb();
+
+  await sql`
+    UPDATE shared_sheet_reports
+    SET status = 'dismissed', reviewed_at = CURRENT_TIMESTAMP
+    WHERE id = ${reportId}
+  `;
+
+  return { success: true };
 }

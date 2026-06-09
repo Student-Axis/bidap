@@ -1,0 +1,119 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { getSharedSheets } from "@/app/actions";
+
+type SharedSheet = {
+  id: number;
+  title: string;
+  pageLabel: string;
+  answers: Array<{ number: number }>;
+  purpose?: "workbook" | "mock" | "exam";
+  shareToken: string;
+  ownerEmail?: string | null;
+  reportCount?: number;
+};
+
+function getPurposeLabel(purpose?: string) {
+  if (purpose === "mock") return "모의고사";
+  if (purpose === "exam") return "시험지";
+  return "문제집";
+}
+
+export default function SharedSheetsPage() {
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [sheets, setSheets] = useState<SharedSheet[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const timeout = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const rows = await getSharedSheets(query);
+        setSheets(rows as SharedSheet[]);
+      } catch (error) {
+        console.error(error);
+        alert(error instanceof Error ? error.message : "공유 답지를 불러오지 못했습니다.");
+      } finally {
+        setLoading(false);
+      }
+    }, 180);
+
+    return () => window.clearTimeout(timeout);
+  }, [query]);
+
+  return (
+    <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
+      <header className="border-b border-[#d9ded4] bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-5">
+          <div>
+            <h1 className="text-base font-black sm:text-lg">공유 답지 찾기</h1>
+            <p className="mt-0.5 text-xs font-semibold text-[#667067]">
+              답지 이름으로 검색하고 링크/QR로 공유할 수 있습니다.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="h-10 shrink-0 border border-[#cfd7cc] bg-white px-3 text-xs font-bold text-[#566158] hover:bg-[#f1f4ef]"
+          >
+            대시보드
+          </button>
+        </div>
+      </header>
+
+      <section className="mx-auto max-w-7xl px-3 py-4 sm:px-5">
+        <div className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
+          <label className="block">
+            <span className="text-xs font-black text-[#566158]">답지 이름 검색</span>
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="예: 수학 모고, 영어, 기말"
+              className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden focus:border-[#214832] sm:h-10 sm:text-sm"
+            />
+          </label>
+        </div>
+
+        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {loading ? (
+            <p className="col-span-full border border-[#cfd7cc] bg-white py-10 text-center text-xs font-bold text-[#667067]">
+              공유 답지를 검색 중...
+            </p>
+          ) : sheets.length === 0 ? (
+            <p className="col-span-full border border-dashed border-[#cfd7cc] bg-white py-10 text-center text-xs font-bold text-[#667067]">
+              검색 결과가 없습니다.
+            </p>
+          ) : (
+            sheets.map((sheet) => (
+              <button
+                key={sheet.id}
+                type="button"
+                onClick={() => router.push(`/shared/${sheet.shareToken}`)}
+                className="border border-[#cfd7cc] bg-white p-4 text-left shadow-xs hover:bg-[#fbfcfa]"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-black text-[#101612]">{sheet.title}</h2>
+                    <p className="mt-1 text-xs font-semibold text-[#667067]">
+                      {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
+                    </p>
+                  </div>
+                  <span className="shrink-0 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1 text-[10px] font-black text-[#566158]">
+                    공유
+                  </span>
+                </div>
+                <p className="mt-3 truncate text-[11px] font-semibold text-[#8a948c]">
+                  등록자 {sheet.ownerEmail || "익명"}
+                </p>
+              </button>
+            ))
+          )}
+        </div>
+      </section>
+    </main>
+  );
+}
