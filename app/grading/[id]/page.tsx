@@ -151,6 +151,7 @@ export default function GradingPage() {
   const [studyMode, setStudyMode] = useState<StudyMode>(getInitialStudyMode);
   const [workbookIndex, setWorkbookIndex] = useState(0);
   const [workbookSubmitted, setWorkbookSubmitted] = useState<Record<string | number, boolean>>({});
+  const [answerKindOverrides, setAnswerKindOverrides] = useState<Record<number, "choice" | "short">>({});
   const [scorePreset, setScorePreset] = useState<ScorePreset>("custom");
   const [examPointMode, setExamPointMode] = useState<ExamPointMode>("one");
   const [scorePoints, setScorePoints] = useState<Record<number, number>>({});
@@ -170,7 +171,14 @@ export default function GradingPage() {
         return;
       }
       const sheet = target as ScanResult;
+      const storedKindOverrides =
+        typeof window !== "undefined"
+          ? window.localStorage.getItem(`bidap_kind_overrides_${uid}_${sheetId}`)
+          : null;
       setActiveSheet(sheet);
+      setAnswerKindOverrides(
+        storedKindOverrides ? JSON.parse(storedKindOverrides) as Record<number, "choice" | "short"> : {},
+      );
       setStudyMode(getAllowedMode(sheet));
       setExamineeTitle(target.title);
       setExamineeSubject(target.pageLabel);
@@ -244,7 +252,14 @@ export default function GradingPage() {
     }
   };
 
-  const answersList = activeSheet?.answers ?? EMPTY_ANSWERS;
+  const answersList = useMemo(
+    () =>
+      (activeSheet?.answers ?? EMPTY_ANSWERS).map((item) => ({
+        ...item,
+        kind: answerKindOverrides[item.number] ?? item.kind,
+      })),
+    [activeSheet, answerKindOverrides],
+  );
   const allowedMode = activeSheet ? getAllowedMode(activeSheet) : studyMode;
   const gradingStats = useMemo(() => {
     if (answersList.length === 0) {
@@ -329,6 +344,28 @@ export default function GradingPage() {
       setWorkbookSubmitted((prev) => ({ ...prev, [num]: false }));
     }
     void syncProgress(next, studyMode === "workbook" ? workbookStats.complete : isGraded);
+  };
+
+  const updateWorkbookAnswerKind = (questionNumber: number, kind: "choice" | "short") => {
+    if (!user || !activeSheet?.id) return;
+
+    const nextOverrides = {
+      ...answerKindOverrides,
+      [questionNumber]: kind,
+    };
+    const nextAnswers = {
+      ...userAnswers,
+      [questionNumber]: "",
+    };
+
+    setAnswerKindOverrides(nextOverrides);
+    setUserAnswers(nextAnswers);
+    setWorkbookSubmitted((prev) => ({ ...prev, [questionNumber]: false }));
+    window.localStorage.setItem(
+      `bidap_kind_overrides_${user.uid}_${activeSheet.id}`,
+      JSON.stringify(nextOverrides),
+    );
+    void syncProgress(nextAnswers, false);
   };
 
   const submitWorkbookAnswer = () => {
@@ -600,8 +637,24 @@ export default function GradingPage() {
                   {currentWorkbookItem?.number ?? "-"}번 문제
                 </h3>
               </div>
-              <div className="text-xs font-bold text-[#566158]">
-                {workbookIndex + 1} / {answersList.length}
+              <div className="flex items-center gap-2">
+                {currentWorkbookItem && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateWorkbookAnswerKind(
+                        currentWorkbookItem.number,
+                        currentWorkbookItem.kind === "choice" ? "short" : "choice",
+                      )
+                    }
+                    className="h-10 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
+                  >
+                    {currentWorkbookItem.kind === "choice" ? "주관식으로 변경" : "객관식으로 변경"}
+                  </button>
+                )}
+                <div className="text-xs font-bold text-[#566158]">
+                  {workbookIndex + 1} / {answersList.length}
+                </div>
               </div>
             </div>
 

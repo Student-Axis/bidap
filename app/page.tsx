@@ -15,7 +15,7 @@ type ExtractedAnswer = {
 };
 
 type SheetPurpose = "workbook" | "mock" | "exam";
-type SheetBucket = "active" | "new" | "done";
+type SheetBucket = "active" | "wrong" | "new" | "done";
 type StatusFilter = "all" | SheetBucket;
 type PurposeFilter = "all" | SheetPurpose;
 
@@ -37,9 +37,23 @@ function getAnsweredCount(sheet: ScanResult) {
   return Object.values(answers).filter((value) => String(value ?? "").trim() !== "").length;
 }
 
+function getCorrectCount(sheet: ScanResult) {
+  const answers = sheet.userAnswers ?? {};
+  return sheet.answers.filter((item) => {
+    const userAnswer = String(answers[item.number] ?? "").trim();
+    return userAnswer !== "" && userAnswer === item.answer.trim();
+  }).length;
+}
+
 function getBucket(sheet: ScanResult): SheetBucket {
   const answeredCount = getAnsweredCount(sheet);
-  if (sheet.isGraded) {
+  const correctCount = getCorrectCount(sheet);
+  const totalCount = sheet.answers.length;
+
+  if (totalCount > 0 && answeredCount >= totalCount && correctCount < totalCount) {
+    return "wrong";
+  }
+  if (sheet.isGraded || (totalCount > 0 && correctCount === totalCount)) {
     return "done";
   }
   if (answeredCount > 0) {
@@ -73,6 +87,7 @@ export default function DashboardPage() {
     return {
       all: mySheets.length,
       active: mySheets.filter((sheet) => getBucket(sheet) === "active").length,
+      wrong: mySheets.filter((sheet) => getBucket(sheet) === "wrong").length,
       new: mySheets.filter((sheet) => getBucket(sheet) === "new").length,
       done: mySheets.filter((sheet) => getBucket(sheet) === "done").length,
     };
@@ -84,7 +99,14 @@ export default function DashboardPage() {
     return mySheets.filter((sheet) => {
       const bucket = getBucket(sheet);
       const purpose = sheet.purpose ?? "workbook";
-      const bucketLabel = bucket === "active" ? "풀고있는 문제 진행중" : bucket === "done" ? "푼 문제 완료" : "아직 안푼 문제 대기";
+      const bucketLabel =
+        bucket === "active"
+          ? "풀고있는 문제 진행중"
+          : bucket === "wrong"
+            ? "오답 남은 문제 다시풀기"
+            : bucket === "done"
+              ? "푼 문제 완료"
+              : "아직 안푼 문제 대기";
       const searchableText = [
         sheet.title,
         sheet.pageLabel,
@@ -108,6 +130,7 @@ export default function DashboardPage() {
   const groupedSheets = useMemo(() => {
     return {
       active: filteredSheets.filter((sheet) => getBucket(sheet) === "active"),
+      wrong: filteredSheets.filter((sheet) => getBucket(sheet) === "wrong"),
       new: filteredSheets.filter((sheet) => getBucket(sheet) === "new"),
       done: filteredSheets.filter((sheet) => getBucket(sheet) === "done"),
     };
@@ -167,7 +190,7 @@ export default function DashboardPage() {
     const totalCount = sheet.answers.length;
     const progressRate = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
     const bucket = getBucket(sheet);
-    const bucketLabel = bucket === "active" ? "진행중" : bucket === "done" ? "완료" : "대기";
+    const bucketLabel = bucket === "active" ? "진행중" : bucket === "wrong" ? "오답" : bucket === "done" ? "완료" : "대기";
 
     return (
       <div
@@ -316,10 +339,11 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-4 border border-[#cfd7cc] bg-white shadow-xs">
+            <div className="grid grid-cols-5 border border-[#cfd7cc] bg-white shadow-xs">
               {[
                 ["전체", dashboardCounts.all],
                 ["진행중", dashboardCounts.active],
+                ["오답", dashboardCounts.wrong],
                 ["대기", dashboardCounts.new],
                 ["완료", dashboardCounts.done],
               ].map(([label, count]) => (
@@ -327,7 +351,16 @@ export default function DashboardPage() {
                   key={label}
                   type="button"
                   onClick={() => {
-                    const nextFilter = label === "진행중" ? "active" : label === "대기" ? "new" : label === "완료" ? "done" : "all";
+                    const nextFilter =
+                      label === "진행중"
+                        ? "active"
+                        : label === "오답"
+                          ? "wrong"
+                          : label === "대기"
+                            ? "new"
+                            : label === "완료"
+                              ? "done"
+                              : "all";
                     setStatusFilter(nextFilter as StatusFilter);
                   }}
                   className="border-r border-[#dfe4dc] px-2 py-3 text-center last:border-r-0 hover:bg-[#fbfcfa] cursor-pointer sm:px-3"
@@ -368,6 +401,7 @@ export default function DashboardPage() {
                 >
                   <option value="all">상태 전체</option>
                   <option value="active">풀고있는 문제</option>
+                  <option value="wrong">오답 남은 문제</option>
                   <option value="new">아직 안푼 문제</option>
                   <option value="done">푼 문제</option>
                 </select>
@@ -390,6 +424,7 @@ export default function DashboardPage() {
               {[
                 ["all", "전체", dashboardCounts.all],
                 ["active", "풀고있는 문제", dashboardCounts.active],
+                ["wrong", "오답 남은 문제", dashboardCounts.wrong],
                 ["new", "아직 안푼 문제", dashboardCounts.new],
                 ["done", "푼 문제", dashboardCounts.done],
               ].map(([value, label, count]) => (
@@ -423,6 +458,11 @@ export default function DashboardPage() {
                     "풀고있는 문제",
                     "답안을 입력하다가 아직 채점 완료하지 않은 정답지",
                     groupedSheets.active,
+                  )}
+                  {renderSheetSection(
+                    "오답 남은 문제",
+                    "전부 풀었지만 아직 틀린 답이 남아 다시 풀어야 하는 정답지",
+                    groupedSheets.wrong,
                   )}
                   {renderSheetSection(
                     "아직 안푼 문제",

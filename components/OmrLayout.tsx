@@ -61,6 +61,24 @@ export default function OmrLayout({
       ? 0
       : Math.min(mobileActiveIndex, answersList.length - 1);
   const activeItem = answersList[activeIndex];
+  const [questionCountDraft, setQuestionCountDraft] = useState<string | null>(null);
+  const questionCountValue = questionCountDraft ?? (questionCount !== undefined ? String(questionCount) : "");
+
+  const handleQuestionCountInput = (value: string) => {
+    setQuestionCountDraft(value);
+    if (!setQuestionCount || value.trim() === "") {
+      return;
+    }
+
+    const nextCount = Number(value);
+    if (Number.isFinite(nextCount)) {
+      setQuestionCount(Math.max(1, nextCount));
+    }
+  };
+
+  const restoreQuestionCountDraft = () => {
+    setQuestionCountDraft(null);
+  };
 
   // OMR 가로 정렬 다단 구조 가공 (데스크톱 전용)
   const columnCount = Math.ceil(answersList.length / 20);
@@ -218,8 +236,9 @@ export default function OmrLayout({
                   <span className="text-[10px] text-gray-500 font-bold shrink-0">문항 수:</span>
                   <input
                     type="number"
-                    value={questionCount}
-                    onChange={(e) => setQuestionCount(Math.max(1, Number(e.target.value)))}
+                    value={questionCountValue}
+                    onChange={(e) => handleQuestionCountInput(e.target.value)}
+                    onBlur={restoreQuestionCountDraft}
                     className="w-full border border-gray-300 text-center font-mono font-bold py-0.5 rounded text-xs bg-slate-50"
                     min={1}
                   />
@@ -413,8 +432,9 @@ export default function OmrLayout({
                 <span className="text-[10px] text-gray-500 font-bold">총 문제수:</span>
                 <input
                   type="number"
-                  value={questionCount}
-                  onChange={(e) => setQuestionCount(Math.max(1, Number(e.target.value)))}
+                  value={questionCountValue}
+                  onChange={(e) => handleQuestionCountInput(e.target.value)}
+                  onBlur={restoreQuestionCountDraft}
                   className="h-10 w-16 border border-gray-300 bg-slate-50 text-center text-base font-bold"
                 />
               </div>
