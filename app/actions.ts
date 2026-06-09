@@ -5,6 +5,7 @@ import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
 let ensureTablesPromise: Promise<void> | null = null;
+const SCHEMA_VERSION = "2026-06-09-share-admin-v1";
 
 type StoredAnswer = {
   number: number;
@@ -50,6 +51,24 @@ async function assertAdminEmail(email: string | null | undefined) {
 // 0. 3개 분할 테이블 자동 생성 및 외래키(Cascading) 규칙 적용
 async function setupTables() {
   const sql = getDb();
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version VARCHAR(100) PRIMARY KEY,
+      applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `;
+
+  const appliedMigration = await sql`
+    SELECT version
+    FROM schema_migrations
+    WHERE version = ${SCHEMA_VERSION}
+    LIMIT 1
+  `;
+
+  if (appliedMigration.length > 0) {
+    return;
+  }
   
   // 1. users 테이블 (프로필 전용)
   await sql`
@@ -219,6 +238,12 @@ async function setupTables() {
       reviewed_at TIMESTAMP,
       CONSTRAINT fk_report_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE
     );
+  `;
+
+  await sql`
+    INSERT INTO schema_migrations (version)
+    VALUES (${SCHEMA_VERSION})
+    ON CONFLICT DO NOTHING
   `;
 }
 

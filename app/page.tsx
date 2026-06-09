@@ -6,6 +6,8 @@ import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { getUserSheets, deleteAnswerSheet, shareAnswerSheet, unshareAnswerSheet, getAdminStatus } from "@/app/actions";
 
+const SHEET_CACHE_PREFIX = "bidap:sheets:";
+
 type ExtractedAnswer = {
   number: number;
   answer: string;
@@ -75,6 +77,15 @@ function getPurposeLabel(purpose?: SheetPurpose) {
 
 function getRouteMode(purpose?: SheetPurpose) {
   return purpose ?? "workbook";
+}
+
+function getSheetCacheKey(userId: string) {
+  return `${SHEET_CACHE_PREFIX}${userId}`;
+}
+
+function persistSheetCache(userId: string | undefined, sheets: ScanResult[]) {
+  if (!userId || typeof window === "undefined") return;
+  window.localStorage.setItem(getSheetCacheKey(userId), JSON.stringify(sheets));
 }
 
 export default function DashboardPage() {
@@ -161,11 +172,30 @@ export default function DashboardPage() {
     };
   }, [filteredSheets]);
 
-  const loadUserSheets = useCallback(async (uid: string) => {
-    setLoadingSheets(true);
+  const loadUserSheets = useCallback(async (uid: string, useCache = true) => {
+    let hydratedFromCache = false;
+
+    if (useCache && typeof window !== "undefined") {
+      try {
+        const cached = window.localStorage.getItem(getSheetCacheKey(uid));
+        if (cached) {
+          const parsed = JSON.parse(cached) as ScanResult[];
+          setMySheets(parsed);
+          hydratedFromCache = true;
+        }
+      } catch (error) {
+        console.error(error);
+      }
+    }
+
+    setLoadingSheets(!hydratedFromCache);
     try {
       const data = await getUserSheets(uid);
-      setMySheets(data as ScanResult[]);
+      const sheets = data as ScanResult[];
+      setMySheets(sheets);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(getSheetCacheKey(uid), JSON.stringify(sheets));
+      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -182,13 +212,15 @@ export default function DashboardPage() {
       } else {
         setUser(currentUser);
         setLoading(false);
-        void getAdminStatus(currentUser.email)
-          .then((status) => setIsAdmin(status.isAdmin))
-          .catch((error) => {
-            console.error(error);
-            setIsAdmin(false);
-          });
-        await loadUserSheets(currentUser.uid);
+        void Promise.all([
+          loadUserSheets(currentUser.uid),
+          getAdminStatus(currentUser.email)
+            .then((status) => setIsAdmin(status.isAdmin))
+            .catch((error) => {
+              console.error(error);
+              setIsAdmin(false);
+            }),
+        ]);
       }
     });
     return () => unsubscribe();
@@ -204,7 +236,11 @@ export default function DashboardPage() {
     setDeletingSheetId(sheetId);
     try {
       await deleteAnswerSheet(sheetId, user.uid);
-      setMySheets((prev) => prev.filter((sheet) => sheet.id !== sheetId));
+      setMySheets((prev) => {
+        const next = prev.filter((sheet) => sheet.id !== sheetId);
+        persistSheetCache(user.uid, next);
+        return next;
+      });
       void loadUserSheets(user.uid);
     } catch (e) {
       console.error(e);
@@ -227,11 +263,13 @@ export default function DashboardPage() {
       setSharingSheetId(sheet.id);
       try {
         await unshareAnswerSheet(sheet.id, user.uid);
-        setMySheets((prev) =>
-          prev.map((item) =>
+        setMySheets((prev) => {
+          const next = prev.map((item) =>
             item.id === sheet.id ? { ...item, isShared: false } : item,
-          ),
-        );
+          );
+          persistSheetCache(user.uid, next);
+          return next;
+        });
       } catch (error) {
         console.error(error);
         alert(error instanceof Error ? error.message : "공유 해제 중 오류가 발생했습니다.");
@@ -246,11 +284,13 @@ export default function DashboardPage() {
       const result = await shareAnswerSheet(sheet.id, user.uid);
       const shareToken = String(result.shareToken);
       const shareUrl = `${window.location.origin}/shared/${shareToken}`;
-      setMySheets((prev) =>
-        prev.map((item) =>
+      setMySheets((prev) => {
+        const next = prev.map((item) =>
           item.id === sheet.id ? { ...item, isShared: true, shareToken } : item,
-        ),
-      );
+        );
+        persistSheetCache(user.uid, next);
+        return next;
+      });
       await navigator.clipboard?.writeText(shareUrl);
       setShareDialog({ sheetId: sheet.id, title: sheet.title, url: shareUrl });
     } catch (error) {
