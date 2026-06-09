@@ -35,7 +35,7 @@ export default function SharedSheetDetailPage() {
     () => (typeof window === "undefined" ? "" : `${window.location.origin}/shared/${token}`),
     [token],
   );
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(shareUrl)}`;
+  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(shareUrl)}`;
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -103,7 +103,7 @@ export default function SharedSheetDetailPage() {
         <button
           type="button"
           onClick={() => router.push("/shared")}
-          className="mt-4 h-10 border border-[#cfd7cc] bg-white px-4 text-xs font-bold"
+          className="mt-4 h-11 border border-[#cfd7cc] bg-white px-4 text-xs font-bold"
         >
           공유 목록으로
         </button>
@@ -113,12 +113,12 @@ export default function SharedSheetDetailPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
-      <section className="mx-auto grid max-w-7xl gap-4 px-3 py-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="border border-[#cfd7cc] bg-white p-4 shadow-xs">
+      <section className="mx-auto grid max-w-7xl gap-3 px-3 py-3 pb-24 sm:gap-4 sm:py-4 sm:pb-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
           <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-4 sm:flex-row sm:items-start sm:justify-between">
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-black text-[#214832]">{getPurposeLabel(sheet.purpose)}</p>
-              <h1 className="mt-1 text-xl font-black">{sheet.title}</h1>
+              <h1 className="mt-1 text-xl font-black leading-tight">{sheet.title}</h1>
               <p className="mt-1 text-xs font-semibold text-[#667067]">
                 {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항 · 등록자 {sheet.ownerEmail || "익명"}
               </p>
@@ -127,15 +127,15 @@ export default function SharedSheetDetailPage() {
               type="button"
               onClick={handleClone}
               disabled={saving}
-              className="h-11 bg-[#214832] px-4 text-xs font-black text-white disabled:cursor-wait disabled:opacity-60"
+              className="hidden h-11 bg-[#214832] px-4 text-xs font-black text-white disabled:cursor-wait disabled:opacity-60 sm:block"
             >
               내 정답지로 가져오기
             </button>
           </div>
 
-          <div className="mt-4 grid grid-cols-4 gap-2 sm:grid-cols-8 lg:grid-cols-10">
+          <div className="mt-3 grid grid-cols-5 gap-1.5 sm:mt-4 sm:grid-cols-8 sm:gap-2 lg:grid-cols-10">
             {sheet.answers.map((item) => (
-              <div key={item.number} className="border border-[#dfe4dc] bg-[#fbfcfa] p-2 text-center">
+              <div key={item.number} className="min-h-14 border border-[#dfe4dc] bg-[#fbfcfa] p-2 text-center">
                 <p className="text-[10px] font-black text-[#667067]">{item.number}</p>
                 <p className="mt-1 font-mono text-sm font-black text-[#101612]">{item.answer}</p>
               </div>
@@ -149,12 +149,12 @@ export default function SharedSheetDetailPage() {
             <input
               readOnly
               value={shareUrl}
-              className="mt-2 h-10 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold"
+              className="mt-2 h-11 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold"
             />
             <button
               type="button"
               onClick={() => void navigator.clipboard?.writeText(shareUrl)}
-              className="mt-2 h-10 w-full border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832]"
+              className="mt-2 h-11 w-full border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832]"
             >
               링크 복사
             </button>
@@ -163,7 +163,7 @@ export default function SharedSheetDetailPage() {
           <div className="border border-[#cfd7cc] bg-white p-4 text-center shadow-xs">
             <p className="mb-3 text-xs font-black text-[#566158]">QR 코드</p>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={qrUrl} alt="공유 QR 코드" className="mx-auto h-[220px] w-[220px]" />
+            <img src={qrUrl} alt="공유 QR 코드" className="mx-auto h-[260px] w-[260px] max-w-full" />
           </div>
 
           <div className="border border-[#cfd7cc] bg-white p-4 shadow-xs">
@@ -172,18 +172,28 @@ export default function SharedSheetDetailPage() {
               value={reason}
               onChange={(event) => setReason(event.target.value)}
               placeholder="이상한 답지, 광고, 부적절한 내용 등"
-              className="mt-2 min-h-24 w-full border border-[#cfd7cc] bg-[#f8fafc] p-2 text-sm font-semibold outline-hidden"
+              className="mt-2 min-h-28 w-full border border-[#cfd7cc] bg-[#f8fafc] p-3 text-base font-semibold outline-hidden placeholder:text-sm sm:text-sm"
             />
             <button
               type="button"
               onClick={handleReport}
-              className="mt-2 h-10 w-full border border-[#a8201a] bg-white text-xs font-black text-[#a8201a]"
+              className="mt-2 h-11 w-full border border-[#a8201a] bg-white text-xs font-black text-[#a8201a]"
             >
               신고 접수
             </button>
           </div>
         </aside>
       </section>
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#cfd7cc] bg-white p-3 shadow-lg sm:hidden">
+        <button
+          type="button"
+          onClick={handleClone}
+          disabled={saving}
+          className="h-12 w-full bg-[#214832] text-sm font-black text-white disabled:cursor-wait disabled:opacity-60"
+        >
+          내 정답지로 가져오기
+        </button>
+      </div>
     </main>
   );
 }
