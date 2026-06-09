@@ -21,19 +21,30 @@ function createShareToken() {
   return randomBytes(9).toString("base64url");
 }
 
-function isAdminEmail(email: string | null | undefined) {
-  const adminEmails = (process.env.ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
-  return Boolean(email && adminEmails.includes(email.toLowerCase()));
-}
-
 function getDb() {
   if (!databaseUrl) {
     throw new Error("DATABASE_URL 환경 변수가 유실되었습니다. .env.local을 검수하세요.");
   }
   return neon(databaseUrl);
+}
+
+async function isAdminEmail(email: string | null | undefined) {
+  if (!email) return false;
+  const sql = getDb();
+  const rows = await sql`
+    SELECT id
+    FROM admins
+    WHERE LOWER(email) = LOWER(${email})
+    LIMIT 1
+  `;
+  return rows.length > 0;
+}
+
+async function assertAdminEmail(email: string | null | undefined) {
+  await ensureTables();
+  if (!(await isAdminEmail(email))) {
+    throw new Error("관리자 권한이 없습니다. admins 테이블에 이메일을 추가해 주세요.");
+  }
 }
 
 // 0. 3개 분할 테이블 자동 생성 및 외래키(Cascading) 규칙 적용
@@ -65,6 +76,7 @@ async function setupTables() {
       is_shared BOOLEAN DEFAULT FALSE,
       share_token VARCHAR(64),
       share_blocked BOOLEAN DEFAULT FALSE,
+      imported_from_share BOOLEAN DEFAULT FALSE,
       shared_at TIMESTAMP,
       user_id VARCHAR(128) NOT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -124,6 +136,11 @@ async function setupTables() {
 
   await sql`
     ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS imported_from_share BOOLEAN DEFAULT FALSE;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
     ADD COLUMN IF NOT EXISTS shared_at TIMESTAMP;
   `;
 
@@ -144,6 +161,18 @@ async function setupTables() {
   `;
 
   await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_sheets_owner_shared
+    ON answer_sheets (user_id, is_shared, share_blocked, shared_at DESC);
+  `;
+
+  await sql`
+    UPDATE answer_sheets
+    SET imported_from_share = TRUE
+    WHERE title LIKE '[공유] %'
+      AND COALESCE(imported_from_share, false) = false;
+  `;
+
+  await sql`
     CREATE INDEX IF NOT EXISTS idx_user_progress_user_sheet
     ON user_progress (user_id, sheet_id);
   `;
@@ -152,6 +181,32 @@ async function setupTables() {
     CREATE INDEX IF NOT EXISTS idx_user_progress_sheet_id
     ON user_progress (sheet_id);
   `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS admins (
+      id SERIAL PRIMARY KEY,
+      email VARCHAR(255) UNIQUE NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `;
+
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_lower_email
+    ON admins (LOWER(email));
+  `;
+
+  const bootstrapAdmins = (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const email of bootstrapAdmins) {
+    await sql`
+      INSERT INTO admins (email)
+      VALUES (${email})
+      ON CONFLICT DO NOTHING
+    `;
+  }
 
   await sql`
     CREATE TABLE IF NOT EXISTS shared_sheet_reports (
@@ -259,6 +314,7 @@ export async function getUserSheets(userId: string) {
       COALESCE(s.is_shared, false) as "isShared",
       s.share_token as "shareToken",
       COALESCE(s.share_blocked, false) as "shareBlocked",
+      COALESCE(s.imported_from_share, false) as "importedFromShare",
       s.shared_at as "sharedAt",
       s.user_id as "userId",
       s.created_at as "createdAt",
@@ -426,11 +482,12 @@ export async function shareAnswerSheet(sheetId: number, userId: string) {
     WHERE id = ${sheetId}
       AND user_id = ${userId}
       AND COALESCE(share_blocked, false) = false
+      AND COALESCE(imported_from_share, false) = false
     RETURNING id, title, share_token as "shareToken"
   `;
 
   if (result.length === 0) {
-    throw new Error("공유할 정답지를 찾지 못했거나 신고 차단된 정답지입니다.");
+    throw new Error("공유할 정답지를 찾지 못했거나, 공유에서 가져온 정답지라 다시 공유할 수 없습니다.");
   }
 
   return result[0];
@@ -454,10 +511,11 @@ export async function unshareAnswerSheet(sheetId: number, userId: string) {
   return { success: true };
 }
 
-export async function getSharedSheets(query = "") {
+export async function getSharedSheets(query = "", ownerUserId?: string | null) {
   await ensureTables();
   const sql = getDb();
   const keyword = `%${query.trim()}%`;
+  const ownerFilter = ownerUserId ?? null;
 
   const rows = await sql`
     SELECT
@@ -477,6 +535,7 @@ export async function getSharedSheets(query = "") {
     WHERE COALESCE(s.is_shared, false) = true
       AND COALESCE(s.share_blocked, false) = false
       AND s.share_token IS NOT NULL
+      AND (${ownerFilter}::text IS NULL OR s.user_id = ${ownerFilter})
       AND (${query.trim()} = '' OR s.title ILIKE ${keyword} OR s.page_label ILIKE ${keyword})
     GROUP BY s.id, u.email
     ORDER BY s.shared_at DESC NULLS LAST, s.created_at DESC
@@ -536,6 +595,7 @@ export async function cloneSharedSheet(token: string, userId: string) {
       purpose,
       mock_subject,
       default_score_points,
+      imported_from_share,
       user_id
     )
     SELECT
@@ -548,6 +608,7 @@ export async function cloneSharedSheet(token: string, userId: string) {
       purpose,
       mock_subject,
       default_score_points,
+      TRUE,
       ${userId}
     FROM answer_sheets
     WHERE share_token = ${token}
@@ -591,12 +652,83 @@ export async function reportSharedSheet(token: string, reporterUserId: string | 
   return { success: true };
 }
 
-export async function getPendingSharedReports(adminEmail: string | null) {
-  if (!isAdminEmail(adminEmail)) {
-    throw new Error("관리자 권한이 없습니다. ADMIN_EMAILS 환경 변수를 확인하세요.");
+export async function getAdminStatus(adminEmail: string | null) {
+  await ensureTables();
+  return { isAdmin: await isAdminEmail(adminEmail) };
+}
+
+export async function getAdminSummary(adminEmail: string | null) {
+  await assertAdminEmail(adminEmail);
+  const sql = getDb();
+
+  const [pendingReports, sharedSheets, blockedSheets, admins] = await Promise.all([
+    sql`
+      SELECT COUNT(*)::int as count
+      FROM shared_sheet_reports
+      WHERE status = 'pending'
+    `,
+    sql`
+      SELECT COUNT(*)::int as count
+      FROM answer_sheets
+      WHERE COALESCE(is_shared, false) = true
+        AND COALESCE(share_blocked, false) = false
+    `,
+    sql`
+      SELECT COUNT(*)::int as count
+      FROM answer_sheets
+      WHERE COALESCE(share_blocked, false) = true
+    `,
+    sql`
+      SELECT id, email, created_at as "createdAt"
+      FROM admins
+      ORDER BY created_at DESC, id DESC
+    `,
+  ]);
+
+  return {
+    pendingReports: Number(pendingReports[0]?.count ?? 0),
+    sharedSheets: Number(sharedSheets[0]?.count ?? 0),
+    blockedSheets: Number(blockedSheets[0]?.count ?? 0),
+    admins,
+  };
+}
+
+export async function addAdminEmail(adminEmail: string | null, targetEmail: string) {
+  await assertAdminEmail(adminEmail);
+  const cleanEmail = targetEmail.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error("올바른 이메일을 입력해 주세요.");
   }
 
-  await ensureTables();
+  const sql = getDb();
+  const result = await sql`
+    INSERT INTO admins (email)
+    VALUES (${cleanEmail})
+    ON CONFLICT DO NOTHING
+    RETURNING id, email, created_at as "createdAt"
+  `;
+
+  return { success: true, admin: result[0] ?? null };
+}
+
+export async function removeAdminEmail(adminEmail: string | null, targetEmail: string) {
+  await assertAdminEmail(adminEmail);
+  const cleanEmail = targetEmail.trim().toLowerCase();
+  if (adminEmail?.trim().toLowerCase() === cleanEmail) {
+    throw new Error("현재 로그인한 관리자 본인은 직접 제거할 수 없습니다.");
+  }
+
+  const sql = getDb();
+  await sql`
+    DELETE FROM admins
+    WHERE LOWER(email) = LOWER(${cleanEmail})
+  `;
+
+  return { success: true };
+}
+
+export async function getPendingSharedReports(adminEmail: string | null) {
+  await assertAdminEmail(adminEmail);
   const sql = getDb();
 
   return sql`
@@ -619,11 +751,7 @@ export async function getPendingSharedReports(adminEmail: string | null) {
 }
 
 export async function blockSharedSheet(adminEmail: string | null, sheetId: number, reportId?: number) {
-  if (!isAdminEmail(adminEmail)) {
-    throw new Error("관리자 권한이 없습니다.");
-  }
-
-  await ensureTables();
+  await assertAdminEmail(adminEmail);
   const sql = getDb();
 
   await sql`
@@ -644,11 +772,7 @@ export async function blockSharedSheet(adminEmail: string | null, sheetId: numbe
 }
 
 export async function dismissSharedReport(adminEmail: string | null, reportId: number) {
-  if (!isAdminEmail(adminEmail)) {
-    throw new Error("관리자 권한이 없습니다.");
-  }
-
-  await ensureTables();
+  await assertAdminEmail(adminEmail);
   const sql = getDb();
 
   await sql`

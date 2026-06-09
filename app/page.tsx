@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { getUserSheets, deleteAnswerSheet, shareAnswerSheet, unshareAnswerSheet } from "@/app/actions";
+import { getUserSheets, deleteAnswerSheet, shareAnswerSheet, unshareAnswerSheet, getAdminStatus } from "@/app/actions";
 
 type ExtractedAnswer = {
   number: number;
@@ -16,7 +16,8 @@ type ExtractedAnswer = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type SheetBucket = "active" | "wrong" | "new" | "done";
-type StatusFilter = "all" | SheetBucket;
+type ShareBucket = "sharedMine" | "sharedReceived";
+type StatusFilter = "all" | SheetBucket | ShareBucket;
 type PurposeFilter = "all" | SheetPurpose;
 
 type ScanResult = {
@@ -33,6 +34,7 @@ type ScanResult = {
   isShared?: boolean;
   shareToken?: string | null;
   shareBlocked?: boolean;
+  importedFromShare?: boolean;
 };
 
 function getAnsweredCount(sheet: ScanResult) {
@@ -80,20 +82,26 @@ export default function DashboardPage() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [mySheets, setMySheets] = useState<ScanResult[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [loadingSheets, setLoadingSheets] = useState(false);
   const [deletingSheetId, setDeletingSheetId] = useState<number | null>(null);
   const [sharingSheetId, setSharingSheetId] = useState<number | null>(null);
+  const [shareDialog, setShareDialog] = useState<{ sheetId: number; title: string; url: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
 
   const dashboardCounts = useMemo(() => {
+    const ownSheets = mySheets.filter((sheet) => !sheet.importedFromShare);
+
     return {
       all: mySheets.length,
-      active: mySheets.filter((sheet) => getBucket(sheet) === "active").length,
-      wrong: mySheets.filter((sheet) => getBucket(sheet) === "wrong").length,
-      new: mySheets.filter((sheet) => getBucket(sheet) === "new").length,
-      done: mySheets.filter((sheet) => getBucket(sheet) === "done").length,
+      active: ownSheets.filter((sheet) => getBucket(sheet) === "active").length,
+      wrong: ownSheets.filter((sheet) => getBucket(sheet) === "wrong").length,
+      new: ownSheets.filter((sheet) => getBucket(sheet) === "new").length,
+      done: ownSheets.filter((sheet) => getBucket(sheet) === "done").length,
+      sharedMine: mySheets.filter((sheet) => sheet.isShared && !sheet.importedFromShare).length,
+      sharedReceived: mySheets.filter((sheet) => sheet.importedFromShare).length,
     };
   }, [mySheets]);
 
@@ -117,6 +125,8 @@ export default function DashboardPage() {
         getPurposeLabel(purpose),
         purpose,
         bucketLabel,
+        sheet.isShared ? "내가 공유한 정답지 공유중 QR 링크" : "",
+        sheet.importedFromShare ? "공유 받은 정답지 가져온 답지 공유불가" : "",
         `${sheet.answers.length}문항`,
         ...(sheet.warnings ?? []),
       ]
@@ -124,7 +134,14 @@ export default function DashboardPage() {
         .toLowerCase();
 
       const matchesSearch = query === "" || searchableText.includes(query);
-      const matchesStatus = statusFilter === "all" || bucket === statusFilter;
+      const matchesStatus =
+        statusFilter === "all" ||
+        (statusFilter === "sharedMine" && Boolean(sheet.isShared && !sheet.importedFromShare)) ||
+        (statusFilter === "sharedReceived" && Boolean(sheet.importedFromShare)) ||
+        (statusFilter !== "sharedMine" &&
+          statusFilter !== "sharedReceived" &&
+          !sheet.importedFromShare &&
+          bucket === statusFilter);
       const matchesPurpose = purposeFilter === "all" || purpose === purposeFilter;
 
       return matchesSearch && matchesStatus && matchesPurpose;
@@ -132,11 +149,15 @@ export default function DashboardPage() {
   }, [mySheets, purposeFilter, searchQuery, statusFilter]);
 
   const groupedSheets = useMemo(() => {
+    const ownSheets = filteredSheets.filter((sheet) => !sheet.importedFromShare);
+
     return {
-      active: filteredSheets.filter((sheet) => getBucket(sheet) === "active"),
-      wrong: filteredSheets.filter((sheet) => getBucket(sheet) === "wrong"),
-      new: filteredSheets.filter((sheet) => getBucket(sheet) === "new"),
-      done: filteredSheets.filter((sheet) => getBucket(sheet) === "done"),
+      sharedMine: filteredSheets.filter((sheet) => sheet.isShared && !sheet.importedFromShare),
+      sharedReceived: filteredSheets.filter((sheet) => sheet.importedFromShare),
+      active: ownSheets.filter((sheet) => getBucket(sheet) === "active"),
+      wrong: ownSheets.filter((sheet) => getBucket(sheet) === "wrong"),
+      new: ownSheets.filter((sheet) => getBucket(sheet) === "new"),
+      done: ownSheets.filter((sheet) => getBucket(sheet) === "done"),
     };
   }, [filteredSheets]);
 
@@ -156,10 +177,17 @@ export default function DashboardPage() {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (!currentUser) {
         // 비로그인 유저는 로그인 게이트로 강제 이동시킵니다.
+        setIsAdmin(false);
         router.push("/login");
       } else {
         setUser(currentUser);
         setLoading(false);
+        void getAdminStatus(currentUser.email)
+          .then((status) => setIsAdmin(status.isAdmin))
+          .catch((error) => {
+            console.error(error);
+            setIsAdmin(false);
+          });
         await loadUserSheets(currentUser.uid);
       }
     });
@@ -189,20 +217,32 @@ export default function DashboardPage() {
   const handleShare = async (sheet: ScanResult, event: React.MouseEvent) => {
     event.stopPropagation();
     if (!user || !sheet.id || sharingSheetId) return;
+    if (sheet.importedFromShare) {
+      alert("공유에서 가져온 정답지는 다시 공유할 수 없습니다.");
+      return;
+    }
 
-    setSharingSheetId(sheet.id);
-    try {
-      if (sheet.isShared) {
+    if (sheet.isShared) {
+      if (!confirm("이 정답지 공유를 해제할까요?")) return;
+      setSharingSheetId(sheet.id);
+      try {
         await unshareAnswerSheet(sheet.id, user.uid);
         setMySheets((prev) =>
           prev.map((item) =>
             item.id === sheet.id ? { ...item, isShared: false } : item,
           ),
         );
-        alert("공유를 해제했습니다.");
-        return;
+      } catch (error) {
+        console.error(error);
+        alert(error instanceof Error ? error.message : "공유 해제 중 오류가 발생했습니다.");
+      } finally {
+        setSharingSheetId(null);
       }
+      return;
+    }
 
+    setSharingSheetId(sheet.id);
+    try {
       const result = await shareAnswerSheet(sheet.id, user.uid);
       const shareToken = String(result.shareToken);
       const shareUrl = `${window.location.origin}/shared/${shareToken}`;
@@ -212,7 +252,7 @@ export default function DashboardPage() {
         ),
       );
       await navigator.clipboard?.writeText(shareUrl);
-      alert(`공유 링크를 만들고 클립보드에 복사했습니다.\n${shareUrl}`);
+      setShareDialog({ sheetId: sheet.id, title: sheet.title, url: shareUrl });
     } catch (error) {
       console.error(error);
       alert(error instanceof Error ? error.message : "공유 처리 중 오류가 발생했습니다.");
@@ -250,6 +290,11 @@ export default function DashboardPage() {
               <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
                 {getPurposeLabel(sheet.purpose)}
               </span>
+              {sheet.importedFromShare && (
+                <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
+                  가져온 답지
+                </span>
+              )}
             </div>
             <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
               {sheet.pageLabel || "과목 미입력"} · {answeredCount}/{totalCount}문항
@@ -271,10 +316,10 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={(event) => void handleShare(sheet, event)}
-            disabled={sharingSheetId === sheet.id || sheet.shareBlocked}
+            disabled={sharingSheetId === sheet.id || sheet.shareBlocked || sheet.importedFromShare}
             className="h-11 border border-[#214832] bg-white px-2 text-xs font-bold text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:text-[11px]"
           >
-            {sharingSheetId === sheet.id ? "처리" : sheet.isShared ? "해제" : "공유"}
+            {sharingSheetId === sheet.id ? "처리" : sheet.importedFromShare ? "공유불가" : sheet.isShared ? "공유 해제" : "공유"}
           </button>
           <button
             type="button"
@@ -318,8 +363,9 @@ export default function DashboardPage() {
     title: string,
     description: string,
     sheets: ScanResult[],
+    sectionKey?: string,
   ) => (
-    <section className="border border-[#dfe4dc] bg-white">
+    <section key={sectionKey ?? title} className="border border-[#dfe4dc] bg-white">
       <div className="flex items-center justify-between border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-2">
         <div className="min-w-0">
           <h3 className="text-sm font-black text-[#101612]">{title}</h3>
@@ -347,16 +393,27 @@ export default function DashboardPage() {
     <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
       {/* 대시보드 헤더 */}
       <header className="border-b border-[#d9ded4] bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-5 sm:py-4">
+        <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-base font-black text-[#101612] sm:text-lg">비답 대시보드</span>
             <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">DIDAP DASHBOARD</span>
           </div>
-          <div className="flex shrink-0 items-center gap-3 text-xs">
-            <span className="font-semibold text-[#566158] hidden sm:inline">{user?.email || "체험 모드 회원"}</span>
+          <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1.5 text-xs sm:gap-2">
+            <span className="hidden max-w-[240px] truncate font-semibold text-[#566158] sm:inline">
+              {user?.email || "체험 모드 회원"}
+            </span>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => router.push("/admin")}
+                className="h-10 whitespace-nowrap border border-[#214832] bg-[#eef6e9] px-3 font-black text-[#214832] transition hover:bg-[#dff3e2] sm:h-auto sm:px-2.5 sm:py-1.5"
+              >
+                관리자
+              </button>
+            )}
             <button
               onClick={handleLogout}
-              className="h-10 border border-[#cfd7cc] bg-white px-3 font-bold transition hover:bg-red-50 hover:text-red-600 cursor-pointer sm:h-auto sm:px-2.5 sm:py-1.5"
+              className="h-10 whitespace-nowrap border border-[#cfd7cc] bg-white px-3 font-bold transition hover:bg-red-50 hover:text-red-600 cursor-pointer sm:h-auto sm:px-2.5 sm:py-1.5"
             >
               로그아웃
             </button>
@@ -366,7 +423,7 @@ export default function DashboardPage() {
 
       <section className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
         <div className="grid gap-3 sm:gap-4">
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="grid gap-3">
             <div className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div>
@@ -402,37 +459,6 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-5 border border-[#cfd7cc] bg-white shadow-xs">
-              {[
-                ["전체", dashboardCounts.all],
-                ["진행중", dashboardCounts.active],
-                ["오답", dashboardCounts.wrong],
-                ["대기", dashboardCounts.new],
-                ["완료", dashboardCounts.done],
-              ].map(([label, count]) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => {
-                    const nextFilter =
-                      label === "진행중"
-                        ? "active"
-                        : label === "오답"
-                          ? "wrong"
-                          : label === "대기"
-                            ? "new"
-                            : label === "완료"
-                              ? "done"
-                              : "all";
-                    setStatusFilter(nextFilter as StatusFilter);
-                  }}
-                  className="border-r border-[#dfe4dc] px-2 py-3 text-center last:border-r-0 hover:bg-[#fbfcfa] cursor-pointer sm:px-3"
-                >
-                  <p className="text-lg font-black text-[#101612]">{count}</p>
-                  <p className="mt-0.5 text-[10px] font-black text-[#667067]">{label}</p>
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
@@ -467,6 +493,8 @@ export default function DashboardPage() {
                   <option value="wrong">오답 남은 문제</option>
                   <option value="new">아직 안푼 문제</option>
                   <option value="done">푼 문제</option>
+                  <option value="sharedMine">내가 공유한 정답지</option>
+                  <option value="sharedReceived">공유 받은 정답지</option>
                 </select>
 
                 <select
@@ -504,6 +532,28 @@ export default function DashboardPage() {
                   {label} {count}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => setStatusFilter("sharedMine")}
+                className={`h-10 shrink-0 border px-3 text-xs font-black transition cursor-pointer sm:h-auto sm:py-1.5 sm:text-[11px] ${
+                  statusFilter === "sharedMine"
+                    ? "border-[#214832] bg-[#214832] text-white"
+                    : "border-[#cfd7cc] bg-[#fbfcfa] text-[#214832] hover:bg-white"
+                }`}
+              >
+                내가 공유 {dashboardCounts.sharedMine}
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter("sharedReceived")}
+                className={`h-10 shrink-0 border px-3 text-xs font-black transition cursor-pointer sm:h-auto sm:py-1.5 sm:text-[11px] ${
+                  statusFilter === "sharedReceived"
+                    ? "border-[#214832] bg-[#214832] text-white"
+                    : "border-[#cfd7cc] bg-[#fbfcfa] text-[#566158] hover:bg-white"
+                }`}
+              >
+                공유 받음 {dashboardCounts.sharedReceived}
+              </button>
             </div>
 
             <div className="mt-3 grid gap-3 md:max-h-[calc(100vh-285px)] md:overflow-y-auto md:pr-1 xl:grid-cols-3">
@@ -517,26 +567,48 @@ export default function DashboardPage() {
                 </div>
               ) : (
                 <>
-                  {renderSheetSection(
-                    "풀고있는 문제",
-                    "답안을 입력하다가 아직 채점 완료하지 않은 정답지",
-                    groupedSheets.active,
-                  )}
-                  {renderSheetSection(
-                    "오답 남은 문제",
-                    "전부 풀었지만 아직 틀린 답이 남아 다시 풀어야 하는 정답지",
-                    groupedSheets.wrong,
-                  )}
-                  {renderSheetSection(
-                    "아직 안푼 문제",
-                    "저장만 해두고 아직 답안을 입력하지 않은 정답지",
-                    groupedSheets.new,
-                  )}
-                  {renderSheetSection(
-                    "푼 문제",
-                    "채점 완료 또는 문제집 완료로 저장된 정답지",
-                    groupedSheets.done,
-                  )}
+                  {[
+                    {
+                      key: "sharedMine" as StatusFilter,
+                      title: "내가 공유한 정답지",
+                      description: "내 계정에서 공유 링크와 QR을 열어둔 정답지",
+                      sheets: groupedSheets.sharedMine,
+                    },
+                    {
+                      key: "sharedReceived" as StatusFilter,
+                      title: "공유 받은 정답지",
+                      description: "공유 답지 찾기에서 내 정답지로 가져온 답지",
+                      sheets: groupedSheets.sharedReceived,
+                    },
+                    {
+                      key: "active" as StatusFilter,
+                      title: "풀고있는 문제",
+                      description: "내가 만든 정답지 중 답안을 입력하다가 아직 채점 완료하지 않은 정답지",
+                      sheets: groupedSheets.active,
+                    },
+                    {
+                      key: "wrong" as StatusFilter,
+                      title: "오답 남은 문제",
+                      description: "내가 만든 정답지 중 틀린 답이 남아 다시 풀어야 하는 정답지",
+                      sheets: groupedSheets.wrong,
+                    },
+                    {
+                      key: "new" as StatusFilter,
+                      title: "아직 안푼 문제",
+                      description: "내가 만든 정답지 중 아직 답안을 입력하지 않은 정답지",
+                      sheets: groupedSheets.new,
+                    },
+                    {
+                      key: "done" as StatusFilter,
+                      title: "푼 문제",
+                      description: "내가 만든 정답지 중 채점 완료 또는 문제집 완료로 저장된 정답지",
+                      sheets: groupedSheets.done,
+                    },
+                  ]
+                    .filter((section) => statusFilter === "all" || statusFilter === section.key)
+                    .map((section) =>
+                      renderSheetSection(section.title, section.description, section.sheets, section.key),
+                    )}
                 </>
               )}
             </div>
@@ -544,6 +616,60 @@ export default function DashboardPage() {
 
         </div>
       </section>
+      {shareDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-3 py-6"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShareDialog(null)}
+        >
+          <div
+            className="w-full max-w-sm border border-[#cfd7cc] bg-white p-4 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-black text-[#214832]">공유 QR</p>
+                <h2 className="mt-1 line-clamp-2 text-base font-black text-[#101612]">{shareDialog.title}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareDialog(null)}
+                className="h-9 w-9 shrink-0 border border-[#cfd7cc] bg-white text-lg font-black"
+                aria-label="공유 QR 닫기"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mt-4 border border-[#dfe4dc] bg-[#fbfcfa] p-3 text-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(shareDialog.url)}`}
+                alt="공유 QR 코드"
+                className="mx-auto h-[240px] w-[240px] max-w-full"
+              />
+            </div>
+
+            <input
+              readOnly
+              value={shareDialog.url}
+              className="mt-3 h-11 w-full border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold text-[#566158]"
+              onFocus={(event) => event.currentTarget.select()}
+            />
+
+            <div className="mt-3 grid gap-2">
+              <button
+                type="button"
+                onClick={() => void navigator.clipboard?.writeText(shareDialog.url)}
+                className="h-11 border border-[#214832] bg-[#214832] text-xs font-black text-white"
+              >
+                링크 복사
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

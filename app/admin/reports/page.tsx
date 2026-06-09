@@ -61,61 +61,70 @@ export default function AdminReportsPage() {
   };
 
   return (
-    <main className="min-h-screen bg-[#f7f8f4] p-3 sm:p-4">
+    <main className="min-h-screen bg-[#f7f8f4] p-3 text-[#101612] sm:p-4">
       <section className="mx-auto max-w-5xl">
-        <div className="flex items-center justify-between gap-3 border border-[#cfd7cc] bg-white p-3 sm:p-4">
+        <div className="flex items-center justify-between gap-3 border border-[#b8c3b5] bg-white p-3 shadow-xs sm:p-4">
           <div className="min-w-0">
-            <h1 className="text-base font-black sm:text-lg">공유 답지 신고 검토</h1>
-            <p className="mt-1 hidden text-xs font-semibold text-[#667067] sm:block">
-              ADMIN_EMAILS에 등록된 계정만 접근할 수 있습니다.
+            <h1 className="text-lg font-black text-[#101612] sm:text-xl">공유 답지 신고 검토</h1>
+            <p className="mt-1 hidden text-sm font-bold text-[#4b5a50] sm:block">
+              DB admins 테이블에 등록된 계정만 접근할 수 있습니다.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => router.push("/")}
-            className="h-11 shrink-0 border border-[#cfd7cc] bg-white px-3 text-xs font-bold sm:h-10"
-          >
-            대시보드
-          </button>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => router.push("/admin")}
+              className="h-11 border border-[#214832] bg-[#eef6e9] px-4 text-sm font-black text-[#214832] sm:h-10"
+            >
+              관리자
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="h-11 border border-[#b8c3b5] bg-white px-4 text-sm font-black text-[#36443b] sm:h-10"
+            >
+              대시보드
+            </button>
+          </div>
         </div>
 
         <div className="mt-3 grid gap-3">
           {loading ? (
-            <p className="border border-[#cfd7cc] bg-white p-6 text-center text-xs font-bold">불러오는 중...</p>
+            <p className="border border-[#b8c3b5] bg-white p-6 text-center text-sm font-black text-[#36443b]">불러오는 중...</p>
           ) : reports.length === 0 ? (
-            <p className="border border-[#cfd7cc] bg-white p-6 text-center text-xs font-bold">대기 중인 신고가 없습니다.</p>
+            <p className="border border-[#b8c3b5] bg-white p-6 text-center text-sm font-black text-[#36443b]">대기 중인 신고가 없습니다.</p>
           ) : (
             reports.map((report) => (
-              <article key={report.id} className="border border-[#cfd7cc] bg-white p-3 sm:p-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <article key={report.id} className="border border-[#b8c3b5] bg-white p-3 shadow-xs sm:p-4">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
-                    <h2 className="text-base font-black sm:text-sm">{report.title}</h2>
-                    <p className="mt-1 text-xs font-semibold text-[#667067]">
+                    <h2 className="text-lg font-black text-[#101612] sm:text-base">{report.title}</h2>
+                    <p className="mt-1 text-sm font-bold text-[#4b5a50]">
                       {report.pageLabel} · 소유자 {report.ownerEmail || "익명"}
                     </p>
-                    <p className="mt-3 whitespace-pre-wrap border border-[#dfe4dc] bg-[#fbfcfa] p-3 text-sm font-semibold">
+                    <p className="mt-3 whitespace-pre-wrap border border-[#cfd7cc] bg-[#fbfcfa] p-3 text-base font-bold leading-7 text-[#202b24] sm:text-sm sm:leading-6">
                       {report.reason}
                     </p>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 sm:w-40 sm:grid-cols-1">
+                  <div className="grid grid-cols-3 gap-2 sm:w-44 sm:grid-cols-1">
                     <button
                       type="button"
                       onClick={() => router.push(`/shared/${report.shareToken}`)}
-                      className="h-11 border border-[#cfd7cc] bg-white text-xs font-bold sm:h-10"
+                      className="h-12 border border-[#214832] bg-white text-sm font-black text-[#214832] sm:h-11"
                     >
                       열람
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleBlock(report)}
-                      className="h-11 border border-[#a8201a] bg-white text-xs font-black text-[#a8201a] sm:h-10"
+                      className="h-12 border border-[#a8201a] bg-[#fff7f5] text-sm font-black text-[#a8201a] sm:h-11"
                     >
                       공유 차단
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleDismiss(report.id)}
-                      className="h-11 border border-[#cfd7cc] bg-[#f8fafc] text-xs font-bold sm:h-10"
+                      className="h-12 border border-[#8a948c] bg-[#f8fafc] text-sm font-black text-[#36443b] sm:h-11"
                     >
                       신고 기각
                     </button>

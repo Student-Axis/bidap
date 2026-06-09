@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { onAuthStateChanged, User } from "firebase/auth";
+import { auth } from "@/lib/firebase";
 import { getSharedSheets } from "@/app/actions";
 
 type SharedSheet = {
@@ -23,15 +25,27 @@ function getPurposeLabel(purpose?: string) {
 
 export default function SharedSheetsPage() {
   const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
   const [query, setQuery] = useState("");
+  const [myOnly, setMyOnly] = useState(false);
   const [sheets, setSheets] = useState<SharedSheet[]>([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (!currentUser) {
+        setMyOnly(false);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     const timeout = window.setTimeout(async () => {
       setLoading(true);
       try {
-        const rows = await getSharedSheets(query);
+        const rows = await getSharedSheets(query, myOnly ? user?.uid ?? null : null);
         setSheets(rows as SharedSheet[]);
       } catch (error) {
         console.error(error);
@@ -42,7 +56,7 @@ export default function SharedSheetsPage() {
     }, 180);
 
     return () => window.clearTimeout(timeout);
-  }, [query]);
+  }, [myOnly, query, user?.uid]);
 
   return (
     <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
@@ -54,28 +68,59 @@ export default function SharedSheetsPage() {
               답지 이름으로 검색하고 링크/QR로 공유할 수 있습니다.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => router.push("/")}
-            className="h-11 shrink-0 border border-[#cfd7cc] bg-white px-3 text-xs font-bold text-[#566158] hover:bg-[#f1f4ef] sm:h-10"
-          >
-            대시보드
-          </button>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!user) {
+                  alert("내가 올린 정답지만 보려면 로그인이 필요합니다.");
+                  router.push("/login");
+                  return;
+                }
+                setMyOnly((prev) => !prev);
+              }}
+              className={`h-11 border px-3 text-xs font-black sm:h-10 ${
+                myOnly
+                  ? "border-[#214832] bg-[#214832] text-white"
+                  : "border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9]"
+              }`}
+            >
+              내 정답
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="h-11 border border-[#cfd7cc] bg-white px-3 text-xs font-bold text-[#566158] hover:bg-[#f1f4ef] sm:h-10"
+            >
+              대시보드
+            </button>
+          </div>
         </div>
       </header>
 
       <section className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-4">
         <div className="sticky top-0 z-10 border border-[#cfd7cc] bg-white p-3 shadow-xs sm:static sm:p-4">
-          <label className="block">
-            <span className="text-xs font-black text-[#566158]">답지 이름 검색</span>
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="예: 수학 모고, 영어, 기말"
-              className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden placeholder:text-sm focus:border-[#214832] sm:h-10 sm:text-sm"
-            />
-          </label>
+          <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+            <label className="block">
+              <span className="text-xs font-black text-[#566158]">{myOnly ? "내가 올린 답지 검색" : "답지 이름 검색"}</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="예: 수학 모고, 영어, 기말"
+                className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden placeholder:text-sm focus:border-[#214832] sm:h-10 sm:text-sm"
+              />
+            </label>
+            {myOnly && (
+              <button
+                type="button"
+                onClick={() => setMyOnly(false)}
+                className="h-11 border border-[#cfd7cc] bg-white px-4 text-xs font-black text-[#566158] sm:h-10"
+              >
+                전체 보기
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -85,7 +130,7 @@ export default function SharedSheetsPage() {
             </p>
           ) : sheets.length === 0 ? (
             <p className="col-span-full border border-dashed border-[#cfd7cc] bg-white py-10 text-center text-xs font-bold text-[#667067]">
-              검색 결과가 없습니다.
+              {myOnly ? "내가 공유한 정답지가 없습니다." : "검색 결과가 없습니다."}
             </p>
           ) : (
             sheets.map((sheet) => (
