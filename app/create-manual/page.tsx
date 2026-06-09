@@ -18,6 +18,7 @@ type ExtractedAnswer = {
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
 type ExamPointMode = "one" | "two" | "three" | "custom";
+type MockMathGrade = "high12" | "high3";
 
 const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string; count: number }> = [
   { value: "korean", label: "국어", count: 45 },
@@ -32,6 +33,11 @@ const EXAM_POINT_MODE_LABELS: Record<ExamPointMode, string> = {
   two: "전체 2점",
   three: "전체 3점",
   custom: "문항별 직접 입력",
+};
+
+const MOCK_MATH_GRADE_LABELS: Record<MockMathGrade, string> = {
+  high12: "고1·고2",
+  high3: "고3",
 };
 
 // 눈이 편안한 Slate-Charcoal 차콜 블랙 톤 고정 테마
@@ -65,14 +71,27 @@ function buildManualAnswers(count: number, previous: ExtractedAnswer[] = []) {
   return nextList;
 }
 
-function applyMockSubjectRules(answers: ExtractedAnswer[], subject: MockSubject) {
+function isMathShortAnswer(questionNumber: number, grade: MockMathGrade) {
+  if (grade === "high3") {
+    return (questionNumber >= 16 && questionNumber <= 22) || questionNumber >= 29;
+  }
+
+  return questionNumber >= 21;
+}
+
+function applyMockSubjectRules(
+  answers: ExtractedAnswer[],
+  subject: MockSubject,
+  mathGrade: MockMathGrade,
+) {
   return answers.map((item) => {
     if (subject === "math") {
+      const isShort = isMathShortAnswer(item.number, mathGrade);
       return {
         ...item,
-        kind: item.number >= 22 && item.number <= 30 ? ("short" as const) : ("choice" as const),
+        kind: isShort ? ("short" as const) : ("choice" as const),
         answer:
-          item.number >= 22 && item.number <= 30
+          isShort
             ? item.answer
             : /^[1-5]$/.test(item.answer)
               ? item.answer
@@ -127,6 +146,7 @@ export default function CreateManualPage() {
   const [saving, setSaving] = useState(false);
   const [purpose, setPurpose] = useState<SheetPurpose>("workbook");
   const [mockSubject, setMockSubject] = useState<MockSubject>("math");
+  const [mockMathGrade, setMockMathGrade] = useState<MockMathGrade>("high12");
   const [examPointMode, setExamPointMode] = useState<ExamPointMode>("one");
   const [examScorePoints, setExamScorePoints] = useState<Record<number, number>>(() =>
     buildUniformScorePoints(buildManualAnswers(40), 1),
@@ -148,7 +168,7 @@ export default function CreateManualPage() {
     const nextCount = Math.max(1, count);
     const nextAnswers = buildManualAnswers(nextCount, manualAnswers);
     const ruledAnswers = purpose === "mock"
-      ? applyMockSubjectRules(nextAnswers, mockSubject)
+      ? applyMockSubjectRules(nextAnswers, mockSubject, mockMathGrade)
       : nextAnswers;
 
     setManualCount(nextCount);
@@ -172,7 +192,14 @@ export default function CreateManualPage() {
     const preset = MOCK_SUBJECTS.find((item) => item.value === nextSubject) ?? MOCK_SUBJECTS[1];
     setSubject(preset.label);
     setManualCount(preset.count);
-    setManualAnswers((prev) => applyMockSubjectRules(buildManualAnswers(preset.count, prev), nextSubject));
+    setManualAnswers((prev) => applyMockSubjectRules(buildManualAnswers(preset.count, prev), nextSubject, mockMathGrade));
+  };
+
+  const handleMockMathGradeChange = (nextGrade: MockMathGrade) => {
+    setMockMathGrade(nextGrade);
+    if (purpose === "mock" && mockSubject === "math") {
+      setManualAnswers((prev) => applyMockSubjectRules(buildManualAnswers(30, prev), "math", nextGrade));
+    }
   };
 
   const applyExamPointMode = (mode: ExamPointMode) => {
@@ -228,7 +255,9 @@ export default function CreateManualPage() {
             ? `모의고사 과목: ${MOCK_SUBJECTS.find((item) => item.value === mockSubject)?.label ?? subject}`
             : `교시: ${period}교시 · 직접 수동 기입한 정답지 양식입니다.`,
           purpose === "mock" && mockSubject === "math"
-            ? "수학 모의고사 규칙에 따라 22~30번을 단답형으로 자동 설정했습니다."
+            ? `수학 모의고사 ${MOCK_MATH_GRADE_LABELS[mockMathGrade]} 규칙에 따라 ${
+                mockMathGrade === "high3" ? "16~22번, 29~30번" : "21~30번"
+              }을 단답형으로 자동 설정했습니다.`
             : "",
           purpose === "exam"
             ? `시험지 기본 배점: ${EXAM_POINT_MODE_LABELS[examPointMode]} · 총점 ${examPerfectScore}점`
@@ -314,9 +343,30 @@ export default function CreateManualPage() {
               ))}
             </select>
             {mockSubject === "math" && (
-              <p className="mt-2 text-[11px] font-semibold text-[#214832]">
-                수학은 1~21번 객관식, 22~30번 단답형으로 자동 설정됩니다.
-              </p>
+              <div className="mt-2">
+                <p className="text-[11px] font-black text-[#566158]">수학 학년 구성</p>
+                <div className="mt-1 grid grid-cols-2 gap-2">
+                  {Object.entries(MOCK_MATH_GRADE_LABELS).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => handleMockMathGradeChange(value as MockMathGrade)}
+                      className={`h-10 border text-xs font-black transition ${
+                        mockMathGrade === value
+                          ? "border-[#214832] bg-[#214832] text-white"
+                          : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] font-semibold text-[#214832]">
+                  {mockMathGrade === "high3"
+                    ? "고3 수학은 1~15, 23~28번 객관식 / 16~22, 29~30번 단답형입니다."
+                    : "고1·고2 수학은 1~20번 객관식 / 21~30번 단답형입니다."}
+                </p>
+              </div>
             )}
           </div>
         ) : purpose === "exam" ? (

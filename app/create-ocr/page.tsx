@@ -25,6 +25,7 @@ type ScanResult = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
+type MockMathGrade = "high12" | "high3";
 
 const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string }> = [
   { value: "korean", label: "국어" },
@@ -34,10 +35,24 @@ const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string }> = [
   { value: "inquiry", label: "탐구" },
 ];
 
+const MOCK_MATH_GRADE_LABELS: Record<MockMathGrade, string> = {
+  high12: "고1·고2",
+  high3: "고3",
+};
+
+function isMathShortAnswer(questionNumber: number, grade: MockMathGrade) {
+  if (grade === "high3") {
+    return (questionNumber >= 16 && questionNumber <= 22) || questionNumber >= 29;
+  }
+
+  return questionNumber >= 21;
+}
+
 function applySheetPurposeRules(
   answers: ExtractedAnswer[],
   purpose: SheetPurpose,
   mockSubject: MockSubject,
+  mockMathGrade: MockMathGrade,
 ) {
   if (purpose !== "mock") {
     return answers;
@@ -46,10 +61,7 @@ function applySheetPurposeRules(
   if (mockSubject === "math") {
     return answers.map((item) => ({
       ...item,
-      kind:
-        item.number >= 22 && item.number <= 30
-          ? ("short" as const)
-          : ("choice" as const),
+      kind: isMathShortAnswer(item.number, mockMathGrade) ? ("short" as const) : ("choice" as const),
     }));
   }
 
@@ -73,6 +85,7 @@ export default function CreateOcrPage() {
   const [saving, setSaving] = useState(false);
   const [purpose, setPurpose] = useState<SheetPurpose>("workbook");
   const [mockSubject, setMockSubject] = useState<MockSubject>("math");
+  const [mockMathGrade, setMockMathGrade] = useState<MockMathGrade>("high12");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -140,6 +153,7 @@ export default function CreateOcrPage() {
         ocrResult.answers,
         purpose,
         mockSubject,
+        mockMathGrade,
       );
       const selectedSubject =
         MOCK_SUBJECTS.find((item) => item.value === mockSubject)?.label ?? ocrResult.pageLabel;
@@ -153,7 +167,9 @@ export default function CreateOcrPage() {
           `용도: ${purpose === "workbook" ? "문제집" : purpose === "mock" ? "모의고사" : "시험지"}`,
           purpose === "mock" ? `모의고사 과목: ${selectedSubject}` : "",
           purpose === "mock" && mockSubject === "math"
-            ? "수학 모의고사 규칙에 따라 22~30번을 단답형으로 자동 설정했습니다."
+            ? `수학 모의고사 ${MOCK_MATH_GRADE_LABELS[mockMathGrade]} 규칙에 따라 ${
+                mockMathGrade === "high3" ? "16~22번, 29~30번" : "21~30번"
+              }을 단답형으로 자동 설정했습니다.`
             : "",
         ].filter(Boolean),
         ocrText: ocrResult.ocrText,
@@ -291,9 +307,30 @@ export default function CreateOcrPage() {
                           ))}
                         </select>
                         {mockSubject === "math" && (
-                          <p className="mt-2 text-[11px] font-semibold text-[#214832]">
-                            저장 시 22~30번이 단답형으로 보정됩니다.
-                          </p>
+                          <div className="mt-2">
+                            <p className="text-[11px] font-black text-[#566158]">수학 학년 구성</p>
+                            <div className="mt-1 grid grid-cols-2 gap-2">
+                              {Object.entries(MOCK_MATH_GRADE_LABELS).map(([value, label]) => (
+                                <button
+                                  key={value}
+                                  type="button"
+                                  onClick={() => setMockMathGrade(value as MockMathGrade)}
+                                  className={`h-9 border text-[11px] font-black transition ${
+                                    mockMathGrade === value
+                                      ? "border-[#214832] bg-[#214832] text-white"
+                                      : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                            <p className="mt-2 text-[11px] font-semibold text-[#214832]">
+                              {mockMathGrade === "high3"
+                                ? "저장 시 16~22번, 29~30번이 단답형으로 보정됩니다."
+                                : "저장 시 21~30번이 단답형으로 보정됩니다."}
+                            </p>
+                          </div>
                         )}
                       </>
                     )}
