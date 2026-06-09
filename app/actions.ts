@@ -4,6 +4,7 @@ import { randomBytes } from "crypto";
 import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
+let ensureTablesPromise: Promise<void> | null = null;
 
 type StoredAnswer = {
   number: number;
@@ -36,7 +37,7 @@ function getDb() {
 }
 
 // 0. 3개 분할 테이블 자동 생성 및 외래키(Cascading) 규칙 적용
-async function ensureTables() {
+async function setupTables() {
   const sql = getDb();
   
   // 1. users 테이블 (프로필 전용)
@@ -133,6 +134,26 @@ async function ensureTables() {
   `;
 
   await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_sheets_user_id
+    ON answer_sheets (user_id);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_sheets_shared_lookup
+    ON answer_sheets (is_shared, share_blocked, shared_at DESC);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_user_progress_user_sheet
+    ON user_progress (user_id, sheet_id);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_user_progress_sheet_id
+    ON user_progress (sheet_id);
+  `;
+
+  await sql`
     CREATE TABLE IF NOT EXISTS shared_sheet_reports (
       id SERIAL PRIMARY KEY,
       sheet_id INTEGER NOT NULL,
@@ -144,6 +165,17 @@ async function ensureTables() {
       CONSTRAINT fk_report_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE
     );
   `;
+}
+
+async function ensureTables() {
+  if (!ensureTablesPromise) {
+    ensureTablesPromise = setupTables().catch((error) => {
+      ensureTablesPromise = null;
+      throw error;
+    });
+  }
+
+  return ensureTablesPromise;
 }
 
 // 1. 유저 로그인 시 데이터베이스 프로필 가입/갱신 동기화
