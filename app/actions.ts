@@ -17,6 +17,11 @@ type StoredAnswer = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
+type VisionExtractedAnswer = {
+  number: number;
+  answer: string | number;
+  kind?: "choice" | "short";
+};
 
 function createShareToken() {
   return randomBytes(9).toString("base64url");
@@ -24,6 +29,48 @@ function createShareToken() {
 
 function createInviteToken() {
   return randomBytes(8).toString("base64url");
+}
+
+function stripJsonFence(text: string) {
+  return text
+    .trim()
+    .replace(/^```(?:json)?/i, "")
+    .replace(/```$/i, "")
+    .trim();
+}
+
+function pickJsonObject(text: string) {
+  const cleanText = stripJsonFence(text);
+  const start = cleanText.indexOf("{");
+  const end = cleanText.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    return cleanText.slice(start, end + 1);
+  }
+  return cleanText;
+}
+
+function normalizeVisionAnswers(rawAnswers: VisionExtractedAnswer[]) {
+  return rawAnswers
+    .map((item, index) => {
+      const number = Number(item.number);
+      const answer = String(item.answer ?? "").replace(/[①②③④⑤]/g, (match) => {
+        return { "①": "1", "②": "2", "③": "3", "④": "4", "⑤": "5" }[match] ?? match;
+      }).replace(/[^\d./+-]/g, "");
+
+      if (!Number.isFinite(number) || number <= 0 || !answer) {
+        return null;
+      }
+
+      return {
+        number,
+        answer,
+        kind: item.kind ?? (/^[1-5]$/.test(answer) ? ("choice" as const) : ("short" as const)),
+        confidence: 92,
+        column: Math.floor(index / 20) + 1,
+      };
+    })
+    .filter((item): item is StoredAnswer => Boolean(item))
+    .sort((left, right) => left.number - right.number);
 }
 
 function getDb() {
@@ -325,6 +372,105 @@ export async function syncUserSession(userId: string, email: string | null) {
     ON CONFLICT (id) DO UPDATE
     SET email = EXCLUDED.email
   `;
+}
+
+export async function extractAnswersWithVision(data: {
+  fileName: string;
+  mimeType: string;
+  dataUrl: string;
+}) {
+  const apiKey = process.env.CHIPP_API_KEY;
+  const model = process.env.CHIPP_MODEL ?? "radiant-spinning-dragon-dpgp";
+  if (!apiKey) {
+    throw new Error("CHIPP_API_KEY 환경 변수가 없습니다.");
+  }
+
+  const prompt = [
+    "이미지 또는 PDF에 있는 빠른정답/정답표에서 문항 번호와 답만 추출해.",
+    "문제 해설, 질문 본문, 보기 글자는 무시해.",
+    "동그라미 숫자 ①②③④⑤는 1~5로 변환해.",
+    "문항 번호가 1번부터 시작하지 않을 수 있고, 표가 여러 열일 수 있어. 보이는 번호 그대로 사용해.",
+    "답이 객관식이면 kind는 choice, 숫자/분수/기호 답이면 short로 둬.",
+    "반드시 JSON 객체만 답해. 다른 설명 금지.",
+    '형식: {"title":"문서 제목 또는 빠른정답","pageLabel":"과목/범위","answers":[{"number":1,"answer":"5","kind":"choice"}],"warnings":[]}',
+  ].join("\n");
+  const requestContent = [
+    prompt,
+    "",
+    `파일명: ${data.fileName}`,
+    `MIME: ${data.mimeType}`,
+    "아래 첨부 데이터 URL 이미지를 직접 판독해서 JSON만 반환해.",
+    data.dataUrl,
+  ].join("\n");
+
+  const response = await fetch("https://build.chipp.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        {
+          role: "user",
+          content: requestContent,
+        },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    if (response.status === 401 && errorText.includes("paid plan")) {
+      throw new Error("CHIPP_PAID_PLAN_REQUIRED::Chipp 유료 플랜이 아니라 로컬 OCR로 전환합니다.");
+    }
+    throw new Error(`AI 스캔 실패: ${response.status} ${errorText.slice(0, 300)}`);
+  }
+
+  const result = await response.json();
+  const content = String(result.choices?.[0]?.message?.content ?? "");
+  if (!content.trim()) {
+    throw new Error("AI가 빈 응답을 반환했습니다.");
+  }
+
+  let parsed: {
+    title?: string;
+    pageLabel?: string;
+    answers?: VisionExtractedAnswer[];
+    warnings?: string[];
+  };
+
+  try {
+    parsed = JSON.parse(pickJsonObject(content));
+  } catch (error) {
+    console.error(content, error);
+    throw new Error("AI 응답을 JSON으로 해석하지 못했습니다.");
+  }
+
+  const answers = normalizeVisionAnswers(parsed.answers ?? []);
+  if (answers.length === 0) {
+    throw new Error("추출된 정답 번호가 없습니다. 더 선명한 이미지로 다시 시도해 주세요.");
+  }
+
+  const inferredColumns = answers.length >= 80 ? 5 : answers.length >= 40 ? 4 : answers.length >= 20 ? 2 : 1;
+  const perColumn = Math.max(1, Math.ceil(answers.length / inferredColumns));
+  const answersWithColumns = answers.map((item, index) => ({
+    ...item,
+    column: Math.floor(index / perColumn) + 1,
+  }));
+
+  return {
+    title: parsed.title?.trim() || "AI 빠답 스캔",
+    pageLabel: parsed.pageLabel?.trim() || `${answersWithColumns[0].number}-${answersWithColumns[answersWithColumns.length - 1].number}`,
+    columns: inferredColumns,
+    answers: answersWithColumns,
+    warnings: [
+      "AI 이미지/PDF 스캔으로 추출했습니다. 저장 전 번호와 답을 확인해 주세요.",
+      ...(parsed.warnings ?? []),
+    ],
+    ocrText: content,
+  };
 }
 
 // 2. 새로운 정답지 등록

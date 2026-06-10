@@ -71,24 +71,6 @@ export default function SharedSheetsPage() {
           <div className="flex shrink-0 gap-2">
             <button
               type="button"
-              onClick={() => {
-                if (!user) {
-                  alert("내가 올린 정답지만 보려면 로그인이 필요합니다.");
-                  router.push("/login");
-                  return;
-                }
-                setMyOnly((prev) => !prev);
-              }}
-              className={`h-11 border px-3 text-xs font-black sm:h-10 ${
-                myOnly
-                  ? "border-[#214832] bg-[#214832] text-white"
-                  : "border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9]"
-              }`}
-            >
-              내 정답
-            </button>
-            <button
-              type="button"
               onClick={() => router.push("/")}
               className="h-11 border border-[#cfd7cc] bg-white px-3 text-xs font-bold text-[#566158] hover:bg-[#f1f4ef] sm:h-10"
             >
@@ -100,7 +82,7 @@ export default function SharedSheetsPage() {
 
       <section className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-4">
         <div className="sticky top-0 z-10 border border-[#cfd7cc] bg-white p-3 shadow-xs sm:static sm:p-4">
-          <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
             <label className="block">
               <span className="text-xs font-black text-[#566158]">{myOnly ? "내가 올린 답지 검색" : "답지 이름 검색"}</span>
               <input
@@ -111,15 +93,23 @@ export default function SharedSheetsPage() {
                 className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden placeholder:text-sm focus:border-[#214832] sm:h-10 sm:text-sm"
               />
             </label>
-            {myOnly && (
-              <button
-                type="button"
-                onClick={() => setMyOnly(false)}
-                className="h-11 border border-[#cfd7cc] bg-white px-4 text-xs font-black text-[#566158] sm:h-10"
-              >
-                전체 보기
-              </button>
-            )}
+            <label className="flex h-12 cursor-pointer items-center gap-3 border border-[#214832] bg-white px-3 text-sm font-black text-[#214832] md:h-10 md:whitespace-nowrap md:text-xs">
+              <input
+                type="checkbox"
+                checked={myOnly}
+                onChange={(event) => {
+                  if (event.target.checked && !user) {
+                    event.preventDefault();
+                    alert("내가 올린 정답지만 보려면 로그인이 필요합니다.");
+                    router.push("/login");
+                    return;
+                  }
+                  setMyOnly(event.target.checked);
+                }}
+                className="h-5 w-5 accent-[#214832] md:h-4 md:w-4"
+              />
+              <span>내 정답 보기</span>
+            </label>
           </div>
         </div>
 

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { saveAnswerSheet } from "@/app/actions";
+import { extractAnswersWithVision, saveAnswerSheet } from "@/app/actions";
 
 type ExtractedAnswer = {
   number: number;
@@ -71,6 +71,96 @@ function applySheetPurposeRules(
   }));
 }
 
+function readFileAsDataUrl(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function normalizeOcrDigit(value: string) {
+  return value.replace(/[①②③④⑤]/g, (match) => {
+    return { "①": "1", "②": "2", "③": "3", "④": "4", "⑤": "5" }[match] ?? match;
+  });
+}
+
+function buildScanResultFromOcrText(text: string, fallbackTitle: string): ScanResult {
+  const normalizedText = normalizeOcrDigit(text)
+    .replace(/[|()[\]{}:;,]/g, " ")
+    .replace(/[^\d./+\-\s]/g, " ");
+  const tokens = normalizedText.match(/\d+(?:[./+\-]\d+)*/g) ?? [];
+  const answers: ExtractedAnswer[] = [];
+
+  for (let index = 0; index < tokens.length - 1; index += 2) {
+    const number = Number(tokens[index]);
+    const answer = tokens[index + 1];
+    if (!Number.isInteger(number) || number <= 0 || !answer) continue;
+
+    answers.push({
+      number,
+      answer,
+      kind: /^[1-5]$/.test(answer) ? "choice" : "short",
+      confidence: 65,
+      column: Math.floor(answers.length / 20) + 1,
+    });
+  }
+
+  const sortedAnswers = answers
+    .filter((item, index, list) => list.findIndex((candidate) => candidate.number === item.number) === index)
+    .sort((left, right) => left.number - right.number);
+
+  if (sortedAnswers.length < 3) {
+    throw new Error("로컬 OCR로 정답 번호를 충분히 읽지 못했습니다. 정답표를 더 크게, 수평에 가깝게 찍어 주세요.");
+  }
+
+  const inferredColumns = sortedAnswers.length >= 80 ? 5 : sortedAnswers.length >= 40 ? 4 : sortedAnswers.length >= 20 ? 2 : 1;
+
+  return {
+    title: fallbackTitle.replace(/\.[^.]+$/, "") || "로컬 OCR 빠답 스캔",
+    pageLabel: `${sortedAnswers[0].number}-${sortedAnswers[sortedAnswers.length - 1].number}`,
+    columns: inferredColumns,
+    answers: sortedAnswers.map((item, index) => ({
+      ...item,
+      column: Math.floor(index / Math.max(1, Math.ceil(sortedAnswers.length / inferredColumns))) + 1,
+    })),
+    warnings: [
+      "Chipp API 제한으로 브라우저 로컬 OCR을 사용했습니다. 저장 전 번호와 답을 꼭 확인해 주세요.",
+      "로컬 OCR은 흐린 사진, 기울어진 표, 작은 원문자에서 오인식이 있을 수 있습니다.",
+    ],
+    ocrText: text,
+  };
+}
+
+async function extractAnswersWithLocalOcr(file: File, onProgress: (progress: number, label: string) => void) {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("현재 PDF 로컬 OCR은 지원하지 않습니다. PDF는 이미지로 캡처해서 올리거나 Chipp 유료 플랜을 연결해 주세요.");
+  }
+
+  onProgress(42, "Chipp 제한 감지: 로컬 OCR 엔진 준비 중");
+  const Tesseract = await import("tesseract.js");
+  const worker = await Tesseract.createWorker("eng", undefined, {
+    logger: (message) => {
+      if (message.status === "recognizing text") {
+        onProgress(50 + Math.round(message.progress * 42), "브라우저에서 빠답 숫자를 읽는 중");
+      }
+    },
+  });
+
+  try {
+    await worker.setParameters({
+      tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT,
+      tessedit_char_whitelist: "0123456789①②③④⑤./+- ",
+      preserve_interword_spaces: "1",
+    });
+    const result = await worker.recognize(file);
+    return buildScanResultFromOcrText(result.data.text, file.name);
+  } finally {
+    await worker.terminate();
+  }
+}
+
 export default function CreateOcrPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -102,41 +192,45 @@ export default function CreateOcrPage() {
 
   const runOcrProcessing = async (file: File) => {
     setOcrStatus("scanning");
-    setOcrScanLabel("OCR 클라이언트 가동 중");
+    setOcrScanLabel("AI 빠답 스캔 준비 중");
     setOcrProgress(1);
     setOcrResult(null);
 
-    let terminateWorker: (() => Promise<unknown>) | null = null;
     try {
-      const { createWorker, PSM } = await import("tesseract.js");
-      const worker = await createWorker(["kor", "eng"], 1, {
-        logger: (m: { status: string; progress: number }) => {
-          const progressPercent = m.status === "recognizing text"
-            ? 25 + Math.round(m.progress * 70)
-            : Math.min(24, Math.round(m.progress * 24));
-          setOcrProgress(Math.max(1, Math.min(95, progressPercent)));
-          setOcrScanLabel(m.status === "recognizing text" ? "지면 텍스트 검출 분석 중" : "초기 캐싱 모듈 가동 중");
+      if (file.size > 12 * 1024 * 1024) {
+        throw new Error("파일이 너무 큽니다. 12MB 이하 이미지/PDF로 업로드해 주세요.");
+      }
+
+      setOcrProgress(15);
+      setOcrScanLabel("파일을 AI 입력으로 변환 중");
+      const dataUrl = await readFileAsDataUrl(file);
+      setOcrProgress(35);
+      setOcrScanLabel("AI가 빠답 번호와 답만 추출 중");
+      let parsed: ScanResult;
+      try {
+        parsed = await extractAnswersWithVision({
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+          dataUrl,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        if (!message.startsWith("CHIPP_PAID_PLAN_REQUIRED::")) {
+          throw error;
         }
-      });
-      terminateWorker = () => worker.terminate();
-
-      await worker.setParameters({
-        tessedit_pageseg_mode: PSM.SPARSE_TEXT,
-        preserve_interword_spaces: "1",
-        user_defined_dpi: "300",
-      });
-
-      const { data: { text, confidence } } = await worker.recognize(file, { rotateAuto: true });
-      const parsed = parseAnswersFromOcrText(text, confidence);
+        parsed = await extractAnswersWithLocalOcr(file, (progress, label) => {
+          setOcrProgress(progress);
+          setOcrScanLabel(label);
+        });
+      }
       setOcrResult(parsed);
       setOcrProgress(100);
       setOcrStatus("ready");
+      setOcrScanLabel("스캔 완료");
     } catch (e) {
       console.error(e);
-      alert("이미지 처리 및 인식 실패");
+      alert(e instanceof Error ? e.message : "이미지/PDF AI 스캔 실패");
       setOcrStatus("idle");
-    } finally {
-      await terminateWorker?.();
     }
   };
 
@@ -201,7 +295,7 @@ export default function CreateOcrPage() {
       )}
       <div className="mx-auto max-w-4xl">
         <div className="mb-6 flex items-center justify-between">
-          <h2 className="text-xl font-bold">📷 정답 지면 OCR 인식</h2>
+          <h2 className="text-xl font-bold">AI 빠답 이미지/PDF 스캔</h2>
           <button
             onClick={() => router.push("/")}
             className="text-xs font-semibold text-[#566158] border border-[#cfd7cc] bg-white px-3 py-1.5 hover:bg-[#f1f4ef] cursor-pointer"
@@ -217,7 +311,7 @@ export default function CreateOcrPage() {
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={ocrPreviewUrl} alt="지면 사진" className="w-full h-full object-cover" />
               ) : (
-                <span className="text-xs text-[#b9c3ba]">사진 업로드 대기</span>
+                <span className="text-xs text-[#b9c3ba]">이미지/PDF 업로드 대기</span>
               )}
 
               {ocrStatus === "scanning" && (
@@ -234,12 +328,12 @@ export default function CreateOcrPage() {
               ref={fileInputRef}
               className="hidden"
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf"
               capture="environment"
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) {
-                  setOcrPreviewUrl(URL.createObjectURL(file));
+                  setOcrPreviewUrl(file.type.startsWith("image/") ? URL.createObjectURL(file) : null);
                   void runOcrProcessing(file);
                 }
               }}
@@ -249,13 +343,13 @@ export default function CreateOcrPage() {
               onClick={() => fileInputRef.current?.click()}
               className="h-11 bg-[#17201b] hover:bg-[#29372f] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
             >
-              촬영 및 파일 가동하기
+              이미지/PDF 선택해서 AI 스캔
             </button>
           </div>
 
           <div className="border border-[#cfd7cc] bg-white p-5 flex flex-col justify-between">
             <div>
-              <h3 className="font-bold text-sm text-[#101612]">스캔 정답 인지 목록</h3>
+              <h3 className="font-bold text-sm text-[#101612]">AI 추출 빠답 목록</h3>
               {ocrResult ? (
                 <div className="mt-3">
                   <label className="block text-xs font-bold text-[#566158] mb-1">정답지 타이틀</label>
@@ -349,7 +443,7 @@ export default function CreateOcrPage() {
                   </div>
                 </div>
               ) : (
-                <p className="mt-4 text-xs text-[#667067]">지면 이미지를 선택하여 스캔하시면 OMR 원본 정보 배열을 자동으로 구성합니다.</p>
+                <p className="mt-4 text-xs text-[#667067]">빠답 이미지나 PDF를 올리면 AI가 문항 번호와 답만 JSON으로 추출합니다.</p>
               )}
             </div>
 
@@ -367,66 +461,4 @@ export default function CreateOcrPage() {
       </div>
     </main>
   );
-}
-
-// OCR 파싱 도우미 유틸 함수들
-function normalizeOcrText(text: string) {
-  const circled: Record<string, string> = {
-    "①": "1", "②": "2", "③": "3", "④": "4", "⑤": "5",
-    "⑴": "1", "⑵": "2", "⑶": "3", "⑷": "4", "⑸": "5"
-  };
-  return text
-    .replace(/[①②③④⑤⑴⑵⑶⑷⑸]/g, (match) => circled[match] ?? match)
-    .replace(/[|｜]/g, "1")
-    .replace(/[：:]/g, " ")
-    .replace(/[．]/g, ".")
-    .replace(/[，]/g, ",")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function parseAnswersFromOcrText(text: string, confidence: number): ScanResult {
-  const normalized = normalizeOcrText(text);
-  const candidates = new Map<number, string>();
-  const baseConfidence = Number.isFinite(confidence) ? Math.round(confidence) : 75;
-  const directPatterns = [
-    /(\d{1,4})\s*[.)]?\s*(?:정\s*답|정답|정담|답)\s*([+-]?\d+(?:[./]\d+)?)/g,
-    /(\d{1,4})\s*[.)]\s*(?:[^0-9]{0,12})\s*([+-]?\d+(?:[./]\d+)?)/g,
-  ];
-
-  directPatterns.forEach((pattern) => {
-    for (const match of normalized.matchAll(pattern)) {
-      const num = Number.parseInt(match[1], 10);
-      const ans = match[2].replace(/[^\d./+-]/g, "");
-      if (Number.isFinite(num) && num > 0 && num <= 9999 && ans) {
-        candidates.set(num, ans);
-      }
-    }
-  });
-
-  const sortedEntries = [...candidates.entries()].sort(([left], [right]) => left - right);
-  const inferredColumns = sortedEntries.length >= 28 ? 3 : sortedEntries.length >= 14 ? 2 : 1;
-  const perColumn = Math.max(1, Math.ceil(sortedEntries.length / inferredColumns));
-  
-  const answers = sortedEntries.map(([number, answer], index) => ({
-    number,
-    answer,
-    kind: /^[1-5]$/.test(answer) ? ("choice" as const) : ("short" as const),
-    confidence: Math.max(1, Math.min(99, baseConfidence - (index % 4))),
-    column: Math.floor(index / perColumn) + 1,
-  }));
-
-  const warnings: string[] = [];
-  if (answers.length === 0) {
-    warnings.push("문항 식별에 오류가 있었습니다. 수동 조립 구성을 통해 보정해 주세요.");
-  }
-
-  return {
-    title: "OCR 인식 결과 목록",
-    pageLabel: answers.length > 0 ? `${answers[0].number}-${answers[answers.length - 1].number}` : "OCR",
-    columns: inferredColumns,
-    answers,
-    warnings,
-    ocrText: text,
-  };
 }
