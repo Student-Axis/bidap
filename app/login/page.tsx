@@ -56,7 +56,8 @@ export default function LoginPage() {
         <span className="text-xs bg-[#eef6e9] text-[#214832] px-3 py-1 font-bold rounded-full">
           답을 가리고 극대화하는 메타인지 자습 도구
         </span>
-        <h1 className="mt-4 text-4xl font-black text-[#101612] tracking-tight">비답</h1>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/bidap-logo.svg" alt="비답 BIDAP" className="mx-auto mt-5 h-16 w-auto max-w-full" />
         <p className="mt-2 text-sm text-[#566158] leading-6">
           온전히 본인의 힘으로 오답을 추론해 보세요.
         </p>

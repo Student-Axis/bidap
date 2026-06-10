@@ -435,6 +435,8 @@ export default function DashboardPage() {
       <header className="border-b border-[#d9ded4] bg-white">
         <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center gap-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon.svg" alt="비답" className="h-8 w-8 shrink-0" />
             <span className="truncate text-base font-black text-[#101612] sm:text-lg">비답 대시보드</span>
             <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">DIDAP DASHBOARD</span>
           </div>
