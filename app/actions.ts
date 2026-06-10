@@ -5,7 +5,7 @@ import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
 let ensureTablesPromise: Promise<void> | null = null;
-const SCHEMA_VERSION = "2026-06-09-share-admin-v1";
+const SCHEMA_VERSION = "2026-06-10-rooms-v1";
 
 type StoredAnswer = {
   number: number;
@@ -20,6 +20,10 @@ type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
 
 function createShareToken() {
   return randomBytes(9).toString("base64url");
+}
+
+function createInviteToken() {
+  return randomBytes(8).toString("base64url");
 }
 
 function getDb() {
@@ -241,6 +245,58 @@ async function setupTables() {
   `;
 
   await sql`
+    CREATE TABLE IF NOT EXISTS study_rooms (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(255) NOT NULL,
+      invite_token VARCHAR(64) UNIQUE NOT NULL,
+      owner_user_id VARCHAR(128) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_room_owner FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS room_members (
+      room_id INTEGER NOT NULL,
+      user_id VARCHAR(128) NOT NULL,
+      role VARCHAR(20) DEFAULT 'member',
+      joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (room_id, user_id),
+      CONSTRAINT fk_room_member_room FOREIGN KEY (room_id) REFERENCES study_rooms(id) ON DELETE CASCADE,
+      CONSTRAINT fk_room_member_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS room_sheets (
+      id SERIAL PRIMARY KEY,
+      room_id INTEGER NOT NULL,
+      sheet_id INTEGER NOT NULL,
+      assigned_by_user_id VARCHAR(128) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT uq_room_sheet UNIQUE (room_id, sheet_id),
+      CONSTRAINT fk_room_sheet_room FOREIGN KEY (room_id) REFERENCES study_rooms(id) ON DELETE CASCADE,
+      CONSTRAINT fk_room_sheet_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE,
+      CONSTRAINT fk_room_sheet_assigner FOREIGN KEY (assigned_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_study_rooms_invite_token
+    ON study_rooms (invite_token);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_room_members_user_id
+    ON room_members (user_id);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_room_sheets_room_id
+    ON room_sheets (room_id, created_at DESC);
+  `;
+
+  await sql`
     INSERT INTO schema_migrations (version)
     VALUES (${SCHEMA_VERSION})
     ON CONFLICT DO NOTHING
@@ -354,6 +410,56 @@ export async function getUserSheets(userId: string) {
   `;
 
   return rows;
+}
+
+export async function getAccessibleSheet(userId: string, sheetId: number) {
+  await ensureTables();
+  const sql = getDb();
+
+  const rows = await sql`
+    SELECT
+      s.id,
+      s.title,
+      s.page_label as "pageLabel",
+      s.columns,
+      s.answers,
+      s.warnings,
+      s.ocr_text as "ocrText",
+      CASE
+        WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
+        WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
+        WHEN s.warnings::text LIKE '%문제집%' THEN 'workbook'
+        ELSE COALESCE(s.purpose, 'workbook')
+      END as "purpose",
+      s.mock_subject as "mockSubject",
+      s.default_score_points as "defaultScorePoints",
+      COALESCE(s.is_shared, false) as "isShared",
+      s.share_token as "shareToken",
+      COALESCE(s.share_blocked, false) as "shareBlocked",
+      COALESCE(s.imported_from_share, false) as "importedFromShare",
+      s.shared_at as "sharedAt",
+      s.user_id as "userId",
+      s.created_at as "createdAt",
+      p.user_answers as "userAnswers",
+      COALESCE(p.is_graded, false) as "isGraded",
+      p.updated_at as "progressUpdatedAt"
+    FROM answer_sheets s
+    LEFT JOIN user_progress p
+      ON p.sheet_id = s.id AND p.user_id = ${userId}
+    WHERE s.id = ${sheetId}
+      AND (
+        s.user_id = ${userId}
+        OR EXISTS (
+          SELECT 1
+          FROM room_sheets rs
+          JOIN room_members rm ON rm.room_id = rs.room_id
+          WHERE rs.sheet_id = s.id AND rm.user_id = ${userId}
+        )
+      )
+    LIMIT 1
+  `;
+
+  return rows[0] ?? null;
 }
 
 // 4. 정답지 완전 삭제 (Cascade 관계 설정으로 user_progress의 종속 행들도 자동 파괴됩니다)
@@ -805,6 +911,327 @@ export async function dismissSharedReport(adminEmail: string | null, reportId: n
     SET status = 'dismissed', reviewed_at = CURRENT_TIMESTAMP
     WHERE id = ${reportId}
   `;
+
+  return { success: true };
+}
+
+async function assertRoomRole(roomId: number, userId: string, allowedRoles: string[]) {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT role
+    FROM room_members
+    WHERE room_id = ${roomId} AND user_id = ${userId}
+    LIMIT 1
+  `;
+
+  const role = rows[0]?.role as string | undefined;
+  if (!role || !allowedRoles.includes(role)) {
+    throw new Error("방 권한이 없습니다.");
+  }
+
+  return role;
+}
+
+export async function createStudyRoom(userId: string, email: string | null, name: string) {
+  await ensureTables();
+  const sql = getDb();
+  const cleanName = name.trim();
+  if (cleanName.length < 2) {
+    throw new Error("방 이름을 2글자 이상 입력해 주세요.");
+  }
+
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${userId}, ${email})
+    ON CONFLICT (id) DO UPDATE
+    SET email = COALESCE(EXCLUDED.email, users.email)
+  `;
+
+  const result = await sql`
+    INSERT INTO study_rooms (name, invite_token, owner_user_id)
+    VALUES (${cleanName}, ${createInviteToken()}, ${userId})
+    RETURNING id, name, invite_token as "inviteToken", owner_user_id as "ownerUserId", created_at as "createdAt"
+  `;
+
+  await sql`
+    INSERT INTO room_members (room_id, user_id, role)
+    VALUES (${result[0].id}, ${userId}, 'owner')
+    ON CONFLICT (room_id, user_id) DO UPDATE
+    SET role = 'owner'
+  `;
+
+  return result[0];
+}
+
+export async function getUserRooms(userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  return sql`
+    SELECT
+      r.id,
+      r.name,
+      r.invite_token as "inviteToken",
+      r.owner_user_id as "ownerUserId",
+      r.created_at as "createdAt",
+      rm.role,
+      COUNT(DISTINCT m.user_id)::int as "memberCount",
+      COUNT(DISTINCT rs.id)::int as "sheetCount"
+    FROM study_rooms r
+    JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = ${userId}
+    LEFT JOIN room_members m ON m.room_id = r.id
+    LEFT JOIN room_sheets rs ON rs.room_id = r.id
+    GROUP BY r.id, rm.role
+    ORDER BY r.created_at DESC
+  `;
+}
+
+export async function joinRoomByToken(token: string, userId: string, email: string | null) {
+  await ensureTables();
+  const sql = getDb();
+  const cleanToken = token.trim();
+
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${userId}, ${email})
+    ON CONFLICT (id) DO UPDATE
+    SET email = COALESCE(EXCLUDED.email, users.email)
+  `;
+
+  const rooms = await sql`
+    SELECT id, name
+    FROM study_rooms
+    WHERE invite_token = ${cleanToken}
+    LIMIT 1
+  `;
+
+  if (rooms.length === 0) {
+    throw new Error("초대 링크가 유효하지 않습니다.");
+  }
+
+  await sql`
+    INSERT INTO room_members (room_id, user_id, role)
+    VALUES (${rooms[0].id}, ${userId}, 'member')
+    ON CONFLICT (room_id, user_id) DO NOTHING
+  `;
+
+  return rooms[0];
+}
+
+export async function getRoomDetail(roomId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  await assertRoomRole(roomId, userId, ["owner", "admin", "member"]);
+
+  const [roomRows, memberRows, sheetRows, progressRows] = await Promise.all([
+    sql`
+      SELECT
+        r.id,
+        r.name,
+        r.invite_token as "inviteToken",
+        r.owner_user_id as "ownerUserId",
+        r.created_at as "createdAt",
+        rm.role as "myRole"
+      FROM study_rooms r
+      JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = ${userId}
+      WHERE r.id = ${roomId}
+      LIMIT 1
+    `,
+    sql`
+      SELECT
+        rm.user_id as "userId",
+        rm.role,
+        rm.joined_at as "joinedAt",
+        u.email
+      FROM room_members rm
+      LEFT JOIN users u ON u.id = rm.user_id
+      WHERE rm.room_id = ${roomId}
+      ORDER BY
+        CASE rm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+        rm.joined_at ASC
+    `,
+    sql`
+      SELECT
+        rs.id as "roomSheetId",
+        rs.created_at as "assignedAt",
+        s.id,
+        s.title,
+        s.page_label as "pageLabel",
+        s.answers,
+        s.purpose,
+        s.mock_subject as "mockSubject",
+        u.email as "ownerEmail"
+      FROM room_sheets rs
+      JOIN answer_sheets s ON s.id = rs.sheet_id
+      LEFT JOIN users u ON u.id = s.user_id
+      WHERE rs.room_id = ${roomId}
+      ORDER BY rs.created_at DESC
+    `,
+    sql`
+      SELECT
+        p.user_id as "userId",
+        p.sheet_id as "sheetId",
+        p.user_answers as "userAnswers"
+      FROM user_progress p
+      JOIN room_members rm ON rm.user_id = p.user_id AND rm.room_id = ${roomId}
+      JOIN room_sheets rs ON rs.sheet_id = p.sheet_id AND rs.room_id = ${roomId}
+    `,
+  ]);
+
+  const totalQuestions = sheetRows.reduce((sum, sheet) => {
+    const answers = Array.isArray(sheet.answers) ? sheet.answers : [];
+    return sum + answers.length;
+  }, 0);
+
+  const progressByUser = new Map<string, number>();
+  progressRows.forEach((row) => {
+    const userAnswers = (row.userAnswers ?? {}) as Record<string, string>;
+    const answeredCount = Object.values(userAnswers).filter((value) => String(value ?? "").trim() !== "").length;
+    progressByUser.set(String(row.userId), (progressByUser.get(String(row.userId)) ?? 0) + answeredCount);
+  });
+
+  const members = memberRows.map((member) => {
+    const answered = progressByUser.get(String(member.userId)) ?? 0;
+    const progressPercent = totalQuestions > 0 ? Math.round((answered / totalQuestions) * 100) : 0;
+    return { ...member, answeredCount: answered, totalCount: totalQuestions, progressPercent };
+  });
+
+  return {
+    room: roomRows[0],
+    members,
+    sheets: sheetRows.map((sheet) => ({
+      ...sheet,
+      answerCount: Array.isArray(sheet.answers) ? sheet.answers.length : 0,
+    })),
+  };
+}
+
+export async function addRoomSheet(roomId: number, sheetId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  await assertRoomRole(roomId, userId, ["owner", "admin", "member"]);
+
+  const ownedSheets = await sql`
+    SELECT id
+    FROM answer_sheets
+    WHERE id = ${sheetId} AND user_id = ${userId}
+    LIMIT 1
+  `;
+
+  if (ownedSheets.length === 0) {
+    throw new Error("내 정답지만 방 공통 문제로 추가할 수 있습니다.");
+  }
+
+  await sql`
+    INSERT INTO room_sheets (room_id, sheet_id, assigned_by_user_id)
+    VALUES (${roomId}, ${sheetId}, ${userId})
+    ON CONFLICT (room_id, sheet_id) DO NOTHING
+  `;
+
+  return { success: true };
+}
+
+export async function setRoomMemberRole(roomId: number, targetUserId: string, role: "admin" | "member", userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  await assertRoomRole(roomId, userId, ["owner"]);
+
+  const result = await sql`
+    UPDATE room_members
+    SET role = ${role}
+    WHERE room_id = ${roomId}
+      AND user_id = ${targetUserId}
+      AND role <> 'owner'
+    RETURNING user_id as "userId", role
+  `;
+
+  if (result.length === 0) {
+    throw new Error("역할을 변경할 멤버를 찾지 못했거나 방장은 변경할 수 없습니다.");
+  }
+
+  return result[0];
+}
+
+export async function updateStudyRoom(roomId: number, userId: string, name: string) {
+  await ensureTables();
+  const sql = getDb();
+  await assertRoomRole(roomId, userId, ["owner"]);
+
+  const cleanName = name.trim();
+  if (cleanName.length < 2) {
+    throw new Error("방 이름을 2글자 이상 입력해 주세요.");
+  }
+
+  const result = await sql`
+    UPDATE study_rooms
+    SET name = ${cleanName}
+    WHERE id = ${roomId}
+    RETURNING id, name
+  `;
+
+  if (result.length === 0) {
+    throw new Error("수정할 방을 찾지 못했습니다.");
+  }
+
+  return result[0];
+}
+
+export async function removeRoomMember(roomId: number, targetUserId: string, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  await assertRoomRole(roomId, userId, ["owner"]);
+
+  if (targetUserId === userId) {
+    throw new Error("방장은 본인을 내보낼 수 없습니다.");
+  }
+
+  const result = await sql`
+    DELETE FROM room_members
+    WHERE room_id = ${roomId}
+      AND user_id = ${targetUserId}
+      AND role <> 'owner'
+    RETURNING user_id as "userId"
+  `;
+
+  if (result.length === 0) {
+    throw new Error("내보낼 멤버를 찾지 못했거나 방장은 내보낼 수 없습니다.");
+  }
+
+  return { success: true };
+}
+
+export async function removeRoomSheet(roomId: number, roomSheetId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  await assertRoomRole(roomId, userId, ["owner", "admin", "member"]);
+
+  const result = await sql`
+    DELETE FROM room_sheets
+    WHERE id = ${roomSheetId} AND room_id = ${roomId}
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("삭제할 공통 문제를 찾지 못했습니다.");
+  }
+
+  return { success: true };
+}
+
+export async function deleteStudyRoom(roomId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  await assertRoomRole(roomId, userId, ["owner"]);
+
+  const result = await sql`
+    DELETE FROM study_rooms
+    WHERE id = ${roomId} AND owner_user_id = ${userId}
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("삭제할 방을 찾지 못했거나 방장 권한이 없습니다.");
+  }
 
   return { success: true };
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { getUserSheets, saveUserProgress, getUserProgress } from "@/app/actions";
+import { getAccessibleSheet, saveUserProgress, getUserProgress } from "@/app/actions";
 import OmrLayout from "@/components/OmrLayout";
 
 type ExtractedAnswer = {
@@ -131,8 +131,7 @@ export default function GradingPage() {
 
   const fetchSheetWorkspace = useCallback(async (uid: string, sheetId: number) => {
     try {
-      const allSheets = await getUserSheets(uid);
-      const target = allSheets.find((s) => s.id === sheetId);
+      const target = await getAccessibleSheet(uid, sheetId);
       if (!target) {
         alert("일치하는 정답지 정보가 없습니다.");
         router.push("/");

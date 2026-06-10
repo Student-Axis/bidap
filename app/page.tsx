@@ -472,7 +472,7 @@ export default function DashboardPage() {
                     OCR 또는 수동 OMR로 채점 기준 답안을 등록합니다.
                   </p>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-3 lg:w-[640px]">
+                <div className="grid gap-2 sm:grid-cols-2 lg:w-[760px] xl:grid-cols-4">
                   <button
                     onClick={() => router.push("/create-ocr")}
                     className="min-h-14 border border-[#214832] bg-[#fdfefe] px-4 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer"
@@ -494,6 +494,13 @@ export default function DashboardPage() {
                   >
                     <span className="text-xs font-black text-[#101612]">공유 답지 찾기</span>
                     <p className="mt-1 text-[11px] font-semibold text-[#566158]">이름 검색 · 링크 · QR</p>
+                  </button>
+                  <button
+                    onClick={() => router.push("/rooms")}
+                    className="min-h-14 border border-[#214832] bg-[#eef6e9] px-4 py-3 text-left transition hover:bg-[#dff3e2] cursor-pointer"
+                  >
+                    <span className="text-xs font-black text-[#214832]">스터디 방</span>
+                    <p className="mt-1 text-[11px] font-semibold text-[#526058]">친구 진행률 · 공통 문제</p>
                   </button>
                 </div>
               </div>
