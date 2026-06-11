@@ -15,6 +15,7 @@ import {
 
 type RoomMember = {
   userId: string;
+  nickname?: string | null;
   email?: string | null;
   role: "owner" | "admin" | "member";
   answeredCount: number;
@@ -54,6 +55,10 @@ function getRoleLabel(role: string) {
   return "멤버";
 }
 
+function getMemberName(member: Pick<RoomMember, "nickname" | "email">) {
+  return member.nickname || member.email || "이 멤버";
+}
+
 export default function RoomManagePage() {
   const router = useRouter();
   const params = useParams();
@@ -77,7 +82,7 @@ export default function RoomManagePage() {
     setLoading(true);
     try {
       const roomData = await getRoomDetail(roomId, uid);
-      const nextDetail = roomData as RoomDetail;
+      const nextDetail = roomData as unknown as RoomDetail;
       setDetail(nextDetail);
       setRoomName(nextDetail.room.name);
     } catch (error) {
@@ -133,7 +138,7 @@ export default function RoomManagePage() {
 
   const handleRemoveMember = async (member: RoomMember) => {
     if (!user || saving) return;
-    if (!confirm(`${member.email || "이 멤버"}를 방에서 내보낼까요?`)) return;
+    if (!confirm(`${getMemberName(member)}를 방에서 내보낼까요?`)) return;
     setSaving(true);
     try {
       await removeRoomMember(roomId, member.userId, user.uid);
@@ -286,8 +291,10 @@ export default function RoomManagePage() {
               {detail.members.map((member) => (
                 <div key={member.userId} className="flex items-center justify-between gap-3 p-3 sm:p-4">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-black">{member.email || "이메일 없음"}</p>
-                    <p className="mt-1 text-xs font-bold text-[#667067]">{getRoleLabel(member.role)}</p>
+                    <p className="truncate text-sm font-black">{getMemberName(member)}</p>
+                    <p className="mt-1 text-xs font-bold text-[#667067]">
+                      {member.nickname && member.email ? `${member.email} · ` : ""}{getRoleLabel(member.role)}
+                    </p>
                   </div>
                   {isOwner && member.role !== "owner" && (
                     <div className="flex shrink-0 flex-wrap justify-end gap-2">

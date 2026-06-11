@@ -5,7 +5,7 @@ import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
 let ensureTablesPromise: Promise<void> | null = null;
-const SCHEMA_VERSION = "2026-06-10-rooms-v1";
+const SCHEMA_VERSION = "2026-06-11-room-live-exams-v2";
 
 type StoredAnswer = {
   number: number;
@@ -47,6 +47,207 @@ function pickJsonObject(text: string) {
     return cleanText.slice(start, end + 1);
   }
   return cleanText;
+}
+
+function getBase64Payload(dataUrl: string) {
+  const [, payload] = dataUrl.split(",");
+  return payload || dataUrl;
+}
+
+function getTextFromAiResponse(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (!value || typeof value !== "object") return "";
+
+  const record = value as Record<string, unknown>;
+  const directKeys = ["message", "response", "content", "text", "answer", "output"];
+  for (const key of directKeys) {
+    const text = getTextFromAiResponse(record[key]);
+    if (text.trim()) return text;
+  }
+
+  const choices = record.choices;
+  if (Array.isArray(choices)) {
+    for (const choice of choices) {
+      const text = getTextFromAiResponse(choice);
+      if (text.trim()) return text;
+    }
+  }
+
+  if ("data" in record && record.data !== value) {
+    const text = getTextFromAiResponse(record.data);
+    if (text.trim()) return text;
+  }
+
+  return "";
+}
+
+function buildScanResultFromAiJson(content: string) {
+  let parsed: {
+    title?: string;
+    pageLabel?: string;
+    answers?: VisionExtractedAnswer[];
+    warnings?: string[];
+  };
+
+  try {
+    parsed = JSON.parse(pickJsonObject(content));
+  } catch (error) {
+    console.error(content, error);
+    throw new Error("AI 응답을 JSON으로 해석하지 못했습니다.");
+  }
+
+  const answers = normalizeVisionAnswers(parsed.answers ?? []);
+  if (answers.length === 0) {
+    throw new Error("추출된 정답 번호가 없습니다. 더 선명한 이미지로 다시 시도해 주세요.");
+  }
+
+  const inferredColumns = answers.length >= 80 ? 5 : answers.length >= 40 ? 4 : answers.length >= 20 ? 2 : 1;
+  const perColumn = Math.max(1, Math.ceil(answers.length / inferredColumns));
+  const answersWithColumns = answers.map((item, index) => ({
+    ...item,
+    column: Math.floor(index / perColumn) + 1,
+  }));
+
+  return {
+    title: parsed.title?.trim() || "AI 빠답 스캔",
+    pageLabel: parsed.pageLabel?.trim() || `${answersWithColumns[0].number}-${answersWithColumns[answersWithColumns.length - 1].number}`,
+    columns: inferredColumns,
+    answers: answersWithColumns,
+    warnings: [
+      "AI 이미지/PDF 스캔으로 추출했습니다. 저장 전 번호와 답을 확인해 주세요.",
+      ...(parsed.warnings ?? []),
+    ],
+    ocrText: content,
+  };
+}
+
+function createAnswerScanPrompt() {
+  return [
+    "너는 한국 문제집/시험지의 빠른정답 이미지를 읽어 정답 데이터 JSON을 만드는 비전 모델이다.",
+    "이미지를 직접 보고 빠른정답/정답표/답안표 영역에서 문항 번호와 그 옆의 정답만 추출해.",
+    "문제 본문, 해설, 페이지 번호, 보기 번호, 단원 번호, 점수, 제목 안의 숫자는 절대 answers에 넣지 마.",
+    "문항 번호가 1번부터 시작하지 않을 수 있다. 보이는 문항 번호 그대로 유지해.",
+    "표가 여러 열이면 각 열의 문항 번호와 바로 옆/근처의 답을 같은 쌍으로 묶어.",
+    "동그라미 숫자 ①②③④⑤, 원 안 숫자, 괄호 숫자는 모두 1~5 문자열로 변환해.",
+    "객관식 답은 kind를 choice로 둬. 주관식/분수/기호/숫자 답은 kind를 short로 둬.",
+    "확실하지 않은 문항은 억지로 만들지 말고 warnings에 적어.",
+    "반드시 JSON 객체만 반환해. 마크다운, 설명, 코드블록 금지.",
+    '반환 형식: {"title":"빠른정답","pageLabel":"이미지에서 보이는 과목/범위 또는 문항범위","answers":[{"number":42,"answer":"5","kind":"choice"}],"warnings":[]}',
+  ].join("\n");
+}
+
+async function extractWithChipp(data: { mimeType: string; dataUrl: string }, prompt: string) {
+  const apiKey = process.env.CHIPP_API_KEY;
+  const appChatUrl =
+    process.env.CHIPP_APP_CHAT_URL ??
+    "https://build.chipp.ai/api/v1/apps/7a9d95db-719a-41d1-b3d3-ba5920825ca1/chat";
+  if (!apiKey) {
+    throw new Error("CHIPP_API_KEY 환경 변수가 없습니다.");
+  }
+
+  const response = await fetch(appChatUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      message: prompt,
+      images: [
+        {
+          data: getBase64Payload(data.dataUrl),
+          mimeType: data.mimeType,
+        },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    if (response.status === 401) {
+      throw new Error("Chipp 인증에 실패했습니다. Chipp 앱 chat 키가 만료되었거나 이 앱에 접근 권한이 없습니다.");
+    }
+    throw new Error(`Chipp 스캔 실패: ${response.status} ${errorText.slice(0, 300)}`);
+  }
+
+  const result = await response.json();
+  const content = getTextFromAiResponse(result);
+  if (!content.trim()) {
+    throw new Error("Chipp가 빈 응답을 반환했습니다.");
+  }
+  return content;
+}
+
+function getOpenAiApiKey() {
+  return process.env.OPENAI_API_KEY || process.env.OPENAIKAPIKEY || "";
+}
+
+function getErrorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function extractWithOpenAi(data: { mimeType: string; dataUrl: string }, prompt: string) {
+  const apiKey = getOpenAiApiKey();
+  const model = process.env.OPENAI_VISION_MODEL ?? "gpt-4o-mini";
+  if (!apiKey) {
+    throw new Error("OPENAI_API_KEY 또는 OPENAIKAPIKEY 환경 변수가 없습니다.");
+  }
+
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: data.dataUrl } },
+          ],
+        },
+      ],
+      temperature: 0,
+    }),
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    if (response.status === 401) {
+      throw new Error("OpenAI 인증에 실패했습니다. OPENAI_API_KEY 또는 OPENAIKAPIKEY를 확인해 주세요.");
+    }
+    if (response.status === 429) {
+      let openAiErrorType = "";
+      let openAiErrorMessage = "";
+      try {
+        const parsed = JSON.parse(errorText) as { error?: { type?: string; message?: string } };
+        openAiErrorType = parsed.error?.type ?? "";
+        openAiErrorMessage = parsed.error?.message ?? "";
+      } catch {
+        openAiErrorMessage = errorText;
+      }
+
+      if (openAiErrorType === "insufficient_quota" || openAiErrorMessage.toLowerCase().includes("quota")) {
+        throw new Error(
+          "OPENAI_QUOTA_EXHAUSTED::OpenAI API 사용량 한도 또는 결제 크레딧이 부족합니다. OpenAI Platform의 Billing/Usage에서 결제 수단과 잔액을 확인해 주세요.",
+        );
+      }
+
+      throw new Error("OpenAI 요청이 너무 많아 잠시 제한되었습니다. 잠시 후 다시 시도해 주세요.");
+    }
+    throw new Error(`OpenAI 스캔 실패: ${response.status} ${errorText.slice(0, 300)}`);
+  }
+
+  const result = await response.json();
+  const content = String(result.choices?.[0]?.message?.content ?? "");
+  if (!content.trim()) {
+    throw new Error("OpenAI가 빈 응답을 반환했습니다.");
+  }
+  return content;
 }
 
 function normalizeVisionAnswers(rawAnswers: VisionExtractedAnswer[]) {
@@ -110,24 +311,19 @@ async function setupTables() {
     );
   `;
 
-  const appliedMigration = await sql`
-    SELECT version
-    FROM schema_migrations
-    WHERE version = ${SCHEMA_VERSION}
-    LIMIT 1
-  `;
-
-  if (appliedMigration.length > 0) {
-    return;
-  }
-  
   // 1. users 테이블 (프로필 전용)
   await sql`
     CREATE TABLE IF NOT EXISTS users (
       id VARCHAR(128) PRIMARY KEY, -- Firebase UID
       email VARCHAR(255),
+      nickname VARCHAR(40),
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+  `;
+
+  await sql`
+    ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS nickname VARCHAR(40);
   `;
 
   // 2. answer_sheets 테이블 (정답지 원본 보관)
@@ -308,10 +504,16 @@ async function setupTables() {
       user_id VARCHAR(128) NOT NULL,
       role VARCHAR(20) DEFAULT 'member',
       joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (room_id, user_id),
       CONSTRAINT fk_room_member_room FOREIGN KEY (room_id) REFERENCES study_rooms(id) ON DELETE CASCADE,
       CONSTRAINT fk_room_member_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
+  `;
+
+  await sql`
+    ALTER TABLE room_members
+    ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
   `;
 
   await sql`
@@ -329,6 +531,56 @@ async function setupTables() {
   `;
 
   await sql`
+    CREATE TABLE IF NOT EXISTS room_exam_sessions (
+      id SERIAL PRIMARY KEY,
+      room_id INTEGER NOT NULL,
+      sheet_id INTEGER NOT NULL,
+      status VARCHAR(20) DEFAULT 'waiting',
+      duration_seconds INTEGER DEFAULT 0,
+      started_at TIMESTAMP,
+      ended_at TIMESTAMP,
+      created_by_user_id VARCHAR(128) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_room_exam_session_room FOREIGN KEY (room_id) REFERENCES study_rooms(id) ON DELETE CASCADE,
+      CONSTRAINT fk_room_exam_session_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE,
+      CONSTRAINT fk_room_exam_session_creator FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS room_exam_participants (
+      session_id INTEGER NOT NULL,
+      user_id VARCHAR(128) NOT NULL,
+      is_ready BOOLEAN DEFAULT FALSE,
+      reveal_score BOOLEAN DEFAULT FALSE,
+      user_answers JSONB DEFAULT '{}'::jsonb,
+      score_points JSONB,
+      is_graded BOOLEAN DEFAULT FALSE,
+      joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      finished_at TIMESTAMP,
+      PRIMARY KEY (session_id, user_id),
+      CONSTRAINT fk_room_exam_participant_session FOREIGN KEY (session_id) REFERENCES room_exam_sessions(id) ON DELETE CASCADE,
+      CONSTRAINT fk_room_exam_participant_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    ALTER TABLE room_exam_participants
+    ADD COLUMN IF NOT EXISTS user_answers JSONB DEFAULT '{}'::jsonb;
+  `;
+
+  await sql`
+    ALTER TABLE room_exam_participants
+    ADD COLUMN IF NOT EXISTS score_points JSONB;
+  `;
+
+  await sql`
+    ALTER TABLE room_exam_participants
+    ADD COLUMN IF NOT EXISTS is_graded BOOLEAN DEFAULT FALSE;
+  `;
+
+  await sql`
     CREATE INDEX IF NOT EXISTS idx_study_rooms_invite_token
     ON study_rooms (invite_token);
   `;
@@ -339,8 +591,23 @@ async function setupTables() {
   `;
 
   await sql`
+    CREATE INDEX IF NOT EXISTS idx_room_members_last_seen
+    ON room_members (room_id, last_seen_at DESC);
+  `;
+
+  await sql`
     CREATE INDEX IF NOT EXISTS idx_room_sheets_room_id
     ON room_sheets (room_id, created_at DESC);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_room_exam_sessions_room
+    ON room_exam_sessions (room_id, status, created_at DESC);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_room_exam_participants_seen
+    ON room_exam_participants (session_id, last_seen_at DESC);
   `;
 
   await sql`
@@ -374,103 +641,64 @@ export async function syncUserSession(userId: string, email: string | null) {
   `;
 }
 
+function normalizeNickname(nickname: string) {
+  const cleanNickname = nickname.trim().replace(/\s+/g, " ");
+  if (cleanNickname.length === 0) return null;
+  if (cleanNickname.length > 20) {
+    throw new Error("닉네임은 20자 이하로 입력해 주세요.");
+  }
+  if (/[\r\n\t]/.test(nickname)) {
+    throw new Error("닉네임에는 줄바꿈을 사용할 수 없습니다.");
+  }
+  return cleanNickname;
+}
+
+export async function getUserProfile(userId: string, email: string | null) {
+  await ensureTables();
+  const sql = getDb();
+
+  const rows = await sql`
+    INSERT INTO users (id, email)
+    VALUES (${userId}, ${email})
+    ON CONFLICT (id) DO UPDATE
+    SET email = COALESCE(EXCLUDED.email, users.email)
+    RETURNING id, email, nickname, created_at as "createdAt"
+  `;
+
+  return rows[0];
+}
+
+export async function updateUserNickname(userId: string, email: string | null, nickname: string) {
+  await ensureTables();
+  const sql = getDb();
+  const cleanNickname = normalizeNickname(nickname);
+
+  const rows = await sql`
+    INSERT INTO users (id, email, nickname)
+    VALUES (${userId}, ${email}, ${cleanNickname})
+    ON CONFLICT (id) DO UPDATE
+    SET email = COALESCE(EXCLUDED.email, users.email),
+        nickname = EXCLUDED.nickname
+    RETURNING id, email, nickname, created_at as "createdAt"
+  `;
+
+  return rows[0];
+}
+
 export async function extractAnswersWithVision(data: {
   fileName: string;
   mimeType: string;
   dataUrl: string;
 }) {
-  const apiKey = process.env.CHIPP_API_KEY;
-  const model = process.env.CHIPP_MODEL ?? "radiant-spinning-dragon-dpgp";
-  if (!apiKey) {
-    throw new Error("CHIPP_API_KEY 환경 변수가 없습니다.");
+  if (data.mimeType === "application/pdf") {
+    throw new Error("AI 이미지 스캔은 현재 이미지 파일만 지원합니다. PDF는 이미지로 변환해서 올려 주세요.");
   }
 
-  const prompt = [
-    "이미지 또는 PDF에 있는 빠른정답/정답표에서 문항 번호와 답만 추출해.",
-    "문제 해설, 질문 본문, 보기 글자는 무시해.",
-    "동그라미 숫자 ①②③④⑤는 1~5로 변환해.",
-    "문항 번호가 1번부터 시작하지 않을 수 있고, 표가 여러 열일 수 있어. 보이는 번호 그대로 사용해.",
-    "답이 객관식이면 kind는 choice, 숫자/분수/기호 답이면 short로 둬.",
-    "반드시 JSON 객체만 답해. 다른 설명 금지.",
-    '형식: {"title":"문서 제목 또는 빠른정답","pageLabel":"과목/범위","answers":[{"number":1,"answer":"5","kind":"choice"}],"warnings":[]}',
-  ].join("\n");
-  const requestContent = [
-    prompt,
-    "",
-    `파일명: ${data.fileName}`,
-    `MIME: ${data.mimeType}`,
-    "아래 첨부 데이터 URL 이미지를 직접 판독해서 JSON만 반환해.",
-    data.dataUrl,
-  ].join("\n");
+  const prompt = createAnswerScanPrompt();
+  const scanInput = { mimeType: data.mimeType, dataUrl: data.dataUrl };
+  const content = await extractWithOpenAi(scanInput, prompt);
 
-  const response = await fetch("https://build.chipp.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        {
-          role: "user",
-          content: requestContent,
-        },
-      ],
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    if (response.status === 401 && errorText.includes("paid plan")) {
-      throw new Error("CHIPP_PAID_PLAN_REQUIRED::Chipp 유료 플랜이 아니라 로컬 OCR로 전환합니다.");
-    }
-    throw new Error(`AI 스캔 실패: ${response.status} ${errorText.slice(0, 300)}`);
-  }
-
-  const result = await response.json();
-  const content = String(result.choices?.[0]?.message?.content ?? "");
-  if (!content.trim()) {
-    throw new Error("AI가 빈 응답을 반환했습니다.");
-  }
-
-  let parsed: {
-    title?: string;
-    pageLabel?: string;
-    answers?: VisionExtractedAnswer[];
-    warnings?: string[];
-  };
-
-  try {
-    parsed = JSON.parse(pickJsonObject(content));
-  } catch (error) {
-    console.error(content, error);
-    throw new Error("AI 응답을 JSON으로 해석하지 못했습니다.");
-  }
-
-  const answers = normalizeVisionAnswers(parsed.answers ?? []);
-  if (answers.length === 0) {
-    throw new Error("추출된 정답 번호가 없습니다. 더 선명한 이미지로 다시 시도해 주세요.");
-  }
-
-  const inferredColumns = answers.length >= 80 ? 5 : answers.length >= 40 ? 4 : answers.length >= 20 ? 2 : 1;
-  const perColumn = Math.max(1, Math.ceil(answers.length / inferredColumns));
-  const answersWithColumns = answers.map((item, index) => ({
-    ...item,
-    column: Math.floor(index / perColumn) + 1,
-  }));
-
-  return {
-    title: parsed.title?.trim() || "AI 빠답 스캔",
-    pageLabel: parsed.pageLabel?.trim() || `${answersWithColumns[0].number}-${answersWithColumns[answersWithColumns.length - 1].number}`,
-    columns: inferredColumns,
-    answers: answersWithColumns,
-    warnings: [
-      "AI 이미지/PDF 스캔으로 추출했습니다. 저장 전 번호와 답을 확인해 주세요.",
-      ...(parsed.warnings ?? []),
-    ],
-    ocrText: content,
-  };
+  return buildScanResultFromAiJson(content);
 }
 
 // 2. 새로운 정답지 등록
@@ -1169,7 +1397,13 @@ export async function getRoomDetail(roomId: number, userId: string) {
   const sql = getDb();
   await assertRoomRole(roomId, userId, ["owner", "admin", "member"]);
 
-  const [roomRows, memberRows, sheetRows, progressRows] = await Promise.all([
+  await sql`
+    UPDATE room_members
+    SET last_seen_at = CURRENT_TIMESTAMP
+    WHERE room_id = ${roomId} AND user_id = ${userId}
+  `;
+
+  const [roomRows, memberRows, sheetRows, progressRows, sessionRows] = await Promise.all([
     sql`
       SELECT
         r.id,
@@ -1188,6 +1422,9 @@ export async function getRoomDetail(roomId: number, userId: string) {
         rm.user_id as "userId",
         rm.role,
         rm.joined_at as "joinedAt",
+        rm.last_seen_at as "lastSeenAt",
+        (rm.last_seen_at > CURRENT_TIMESTAMP - INTERVAL '45 seconds') as "isOnline",
+        u.nickname,
         u.email
       FROM room_members rm
       LEFT JOIN users u ON u.id = rm.user_id
@@ -1222,6 +1459,36 @@ export async function getRoomDetail(roomId: number, userId: string) {
       JOIN room_members rm ON rm.user_id = p.user_id AND rm.room_id = ${roomId}
       JOIN room_sheets rs ON rs.sheet_id = p.sheet_id AND rs.room_id = ${roomId}
     `,
+    sql`
+      SELECT
+        es.id,
+        es.sheet_id as "sheetId",
+        es.status,
+        es.duration_seconds as "durationSeconds",
+        es.started_at as "startedAt",
+        CASE
+          WHEN es.started_at IS NULL THEN NULL
+          ELSE FLOOR(EXTRACT(EPOCH FROM es.started_at) * 1000)::bigint
+        END as "startedAtMs",
+        es.ended_at as "endedAt",
+        CASE
+          WHEN es.ended_at IS NULL THEN NULL
+          ELSE FLOOR(EXTRACT(EPOCH FROM es.ended_at) * 1000)::bigint
+        END as "endedAtMs",
+        es.created_at as "createdAt",
+        s.title as "sheetTitle",
+        s.purpose,
+        COUNT(ep.user_id)::int as "participantCount",
+        COUNT(ep.user_id) FILTER (WHERE ep.is_ready)::int as "readyCount",
+        COUNT(ep.user_id) FILTER (WHERE ep.finished_at IS NOT NULL)::int as "finishedCount"
+      FROM room_exam_sessions es
+      JOIN answer_sheets s ON s.id = es.sheet_id
+      LEFT JOIN room_exam_participants ep ON ep.session_id = es.id
+      WHERE es.room_id = ${roomId}
+        AND es.status <> 'finished'
+      GROUP BY es.id, s.id
+      ORDER BY es.created_at DESC
+    `,
   ]);
 
   const totalQuestions = sheetRows.reduce((sum, sheet) => {
@@ -1249,7 +1516,384 @@ export async function getRoomDetail(roomId: number, userId: string) {
       ...sheet,
       answerCount: Array.isArray(sheet.answers) ? sheet.answers.length : 0,
     })),
+    sessions: sessionRows.map((session) => ({
+      ...session,
+      startedAtMs: session.startedAtMs == null ? null : Number(session.startedAtMs),
+      endedAtMs: session.endedAtMs == null ? null : Number(session.endedAtMs),
+    })),
   };
+}
+
+function calculateSheetScore(
+  answers: StoredAnswer[],
+  userAnswers: Record<string, string>,
+  scorePoints?: Record<string | number, number> | null,
+) {
+  const points =
+    scorePoints && Object.keys(scorePoints).length > 0
+      ? scorePoints
+      : Object.fromEntries(answers.map((item) => [item.number, 1]));
+  const totalScore = answers.reduce((sum, item) => sum + Number(points[item.number] ?? points[String(item.number)] ?? 1), 0);
+  let answeredCount = 0;
+  let correctCount = 0;
+  let score = 0;
+
+  answers.forEach((item) => {
+    const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
+    if (value) {
+      answeredCount += 1;
+    }
+    if (value && value === item.answer.trim()) {
+      correctCount += 1;
+      score += Number(points[item.number] ?? points[String(item.number)] ?? 1);
+    }
+  });
+
+  return {
+    answeredCount,
+    correctCount,
+    totalCount: answers.length,
+    score,
+    totalScore,
+    percent: totalScore > 0 ? Math.round((score / totalScore) * 100) : 0,
+  };
+}
+
+export async function createRoomExamSession(roomId: number, sheetId: number, userId: string, durationMinutes: number) {
+  await ensureTables();
+  const sql = getDb();
+  await assertRoomRole(roomId, userId, ["owner", "admin", "member"]);
+
+  const sheetRows = await sql`
+    SELECT s.id, s.purpose
+    FROM room_sheets rs
+    JOIN answer_sheets s ON s.id = rs.sheet_id
+    WHERE rs.room_id = ${roomId}
+      AND rs.sheet_id = ${sheetId}
+    LIMIT 1
+  `;
+
+  if (sheetRows.length === 0) {
+    throw new Error("방 공통 문제에서 시험지를 찾지 못했습니다.");
+  }
+
+  if (!["mock", "exam"].includes(String(sheetRows[0].purpose))) {
+    throw new Error("같이 시험보기는 모의고사/시험지 정답지만 가능합니다.");
+  }
+
+  const durationSeconds = Math.max(0, Math.min(12 * 60 * 60, Math.round(Number(durationMinutes || 0) * 60)));
+  const sessionId = (await sql`
+    INSERT INTO room_exam_sessions (room_id, sheet_id, duration_seconds, created_by_user_id)
+    VALUES (${roomId}, ${sheetId}, ${durationSeconds}, ${userId})
+    RETURNING id
+  `)[0].id;
+
+  await sql`
+    INSERT INTO room_exam_participants (session_id, user_id, last_seen_at)
+    VALUES (${sessionId}, ${userId}, CURRENT_TIMESTAMP)
+    ON CONFLICT (session_id, user_id) DO UPDATE
+    SET last_seen_at = CURRENT_TIMESTAMP
+  `;
+
+  return { id: sessionId };
+}
+
+export async function getRoomExamSession(sessionId: number, userId: string, touchPresence = true) {
+  await ensureTables();
+  const sql = getDb();
+
+  const sessionRows = await sql`
+    SELECT
+      es.id,
+      es.room_id as "roomId",
+      es.sheet_id as "sheetId",
+      es.status,
+      es.duration_seconds as "durationSeconds",
+      es.started_at as "startedAt",
+      CASE
+        WHEN es.started_at IS NULL THEN NULL
+        ELSE FLOOR(EXTRACT(EPOCH FROM es.started_at) * 1000)::bigint
+      END as "startedAtMs",
+      es.ended_at as "endedAt",
+      CASE
+        WHEN es.ended_at IS NULL THEN NULL
+        ELSE FLOOR(EXTRACT(EPOCH FROM es.ended_at) * 1000)::bigint
+      END as "endedAtMs",
+      es.created_at as "createdAt",
+      r.name as "roomName",
+      s.title,
+      s.page_label as "pageLabel",
+      s.columns,
+      s.answers,
+      s.warnings,
+      s.ocr_text as "ocrText",
+      s.purpose,
+      s.mock_subject as "mockSubject",
+      s.default_score_points as "defaultScorePoints"
+    FROM room_exam_sessions es
+    JOIN study_rooms r ON r.id = es.room_id
+    JOIN answer_sheets s ON s.id = es.sheet_id
+    WHERE es.id = ${sessionId}
+    LIMIT 1
+  `;
+
+  const session = sessionRows[0];
+  if (!session) {
+    throw new Error("시험 세션을 찾지 못했습니다.");
+  }
+
+  await assertRoomRole(Number(session.roomId), userId, ["owner", "admin", "member"]);
+
+  if (touchPresence) {
+    await sql`
+      UPDATE room_members
+      SET last_seen_at = CURRENT_TIMESTAMP
+      WHERE room_id = ${Number(session.roomId)} AND user_id = ${userId}
+    `;
+
+    await sql`
+      INSERT INTO room_exam_participants (session_id, user_id, last_seen_at)
+      VALUES (${sessionId}, ${userId}, CURRENT_TIMESTAMP)
+      ON CONFLICT (session_id, user_id) DO UPDATE
+      SET last_seen_at = CURRENT_TIMESTAMP
+    `;
+  }
+
+  const participantRows = await sql`
+    SELECT
+      ep.user_id as "userId",
+      ep.is_ready as "isReady",
+      ep.reveal_score as "revealScore",
+      ep.joined_at as "joinedAt",
+      ep.last_seen_at as "lastSeenAt",
+      ep.finished_at as "finishedAt",
+      (ep.last_seen_at > CURRENT_TIMESTAMP - INTERVAL '30 seconds') as "isOnline",
+      u.nickname,
+      u.email,
+      ep.user_answers as "userAnswers",
+      ep.score_points as "scorePoints",
+      ep.is_graded as "isGraded"
+    FROM room_exam_participants ep
+    LEFT JOIN users u ON u.id = ep.user_id
+    WHERE ep.session_id = ${sessionId}
+    ORDER BY ep.joined_at ASC
+  `;
+
+  const answers = Array.isArray(session.answers) ? session.answers as StoredAnswer[] : [];
+  const myParticipant = participantRows.find((participant) => participant.userId === userId);
+  const participants = participantRows.map((participant) => {
+    const userAnswers = (participant.userAnswers ?? {}) as Record<string, string>;
+    const scorePoints = (participant.scorePoints ?? session.defaultScorePoints ?? null) as Record<string | number, number> | null;
+    const score = calculateSheetScore(answers, userAnswers, scorePoints);
+    const mayShowScore = participant.userId === userId || Boolean(participant.revealScore);
+
+    return {
+      userId: participant.userId,
+      email: participant.email,
+      nickname: participant.nickname,
+      isReady: participant.isReady,
+      revealScore: participant.revealScore,
+      joinedAt: participant.joinedAt,
+      lastSeenAt: participant.lastSeenAt,
+      finishedAt: participant.finishedAt,
+      isOnline: participant.isOnline,
+      answeredCount: score.answeredCount,
+      totalCount: score.totalCount,
+      progressPercent: score.totalCount > 0 ? Math.round((score.answeredCount / score.totalCount) * 100) : 0,
+      score: mayShowScore && participant.finishedAt ? score : null,
+    };
+  });
+
+  return {
+    session: {
+      id: session.id,
+      roomId: session.roomId,
+      sheetId: session.sheetId,
+      status: session.status,
+      durationSeconds: session.durationSeconds,
+      startedAt: session.startedAt,
+      startedAtMs: session.startedAtMs == null ? null : Number(session.startedAtMs),
+      endedAt: session.endedAt,
+      endedAtMs: session.endedAtMs == null ? null : Number(session.endedAtMs),
+      createdAt: session.createdAt,
+      roomName: session.roomName,
+    },
+    sheet: {
+      id: session.sheetId,
+      title: session.title,
+      pageLabel: session.pageLabel,
+      columns: session.columns,
+      answers,
+      warnings: session.warnings,
+      ocrText: session.ocrText,
+      purpose: session.purpose,
+      mockSubject: session.mockSubject,
+      defaultScorePoints: session.defaultScorePoints,
+    },
+    myProgress: {
+      userAnswers: (myParticipant?.userAnswers ?? {}) as Record<string, string>,
+      scorePoints: (myParticipant?.scorePoints ?? session.defaultScorePoints ?? null) as Record<string | number, number> | null,
+      isGraded: Boolean(myParticipant?.isGraded),
+    },
+    participants,
+  };
+}
+
+export async function setRoomExamReady(sessionId: number, userId: string, isReady: boolean) {
+  await ensureTables();
+  const sql = getDb();
+  const sessionRows = await sql`
+    SELECT id, room_id as "roomId", status
+    FROM room_exam_sessions
+    WHERE id = ${sessionId}
+    LIMIT 1
+  `;
+  const session = sessionRows[0];
+  if (!session) throw new Error("시험 세션을 찾지 못했습니다.");
+  await assertRoomRole(Number(session.roomId), userId, ["owner", "admin", "member"]);
+  if (session.status !== "waiting") {
+    return getRoomExamSession(sessionId, userId);
+  }
+
+  await sql`
+    INSERT INTO room_exam_participants (session_id, user_id, is_ready, last_seen_at)
+    VALUES (${sessionId}, ${userId}, ${isReady}, CURRENT_TIMESTAMP)
+    ON CONFLICT (session_id, user_id) DO UPDATE
+    SET is_ready = ${isReady}, last_seen_at = CURRENT_TIMESTAMP
+  `;
+
+  const counts = await sql`
+    SELECT
+      COUNT(*)::int as "participantCount",
+      COUNT(*) FILTER (WHERE is_ready)::int as "readyCount"
+    FROM room_exam_participants
+    WHERE session_id = ${sessionId}
+  `;
+
+  if (counts[0]?.participantCount > 0 && counts[0].participantCount === counts[0].readyCount) {
+    await sql`
+      UPDATE room_exam_sessions
+      SET status = 'running', started_at = COALESCE(started_at, CURRENT_TIMESTAMP)
+      WHERE id = ${sessionId} AND status = 'waiting'
+    `;
+  }
+
+  return getRoomExamSession(sessionId, userId);
+}
+
+export async function setRoomExamScoreReveal(sessionId: number, userId: string, revealScore: boolean) {
+  await ensureTables();
+  const sql = getDb();
+  const sessionRows = await sql`
+    SELECT room_id as "roomId"
+    FROM room_exam_sessions
+    WHERE id = ${sessionId}
+    LIMIT 1
+  `;
+  if (sessionRows.length === 0) throw new Error("시험 세션을 찾지 못했습니다.");
+  await assertRoomRole(Number(sessionRows[0].roomId), userId, ["owner", "admin", "member"]);
+
+  await sql`
+    INSERT INTO room_exam_participants (session_id, user_id, reveal_score, last_seen_at)
+    VALUES (${sessionId}, ${userId}, ${revealScore}, CURRENT_TIMESTAMP)
+    ON CONFLICT (session_id, user_id) DO UPDATE
+    SET reveal_score = ${revealScore}, last_seen_at = CURRENT_TIMESTAMP
+  `;
+
+  return getRoomExamSession(sessionId, userId);
+}
+
+export async function saveRoomExamProgress(
+  sessionId: number,
+  userId: string,
+  userAnswers: Record<string | number, string>,
+  isGraded: boolean,
+  scorePoints: Record<string | number, number>,
+) {
+  await ensureTables();
+  const sql = getDb();
+  const sessionRows = await sql`
+    SELECT room_id as "roomId"
+    FROM room_exam_sessions
+    WHERE id = ${sessionId}
+    LIMIT 1
+  `;
+  if (sessionRows.length === 0) throw new Error("시험 세션을 찾지 못했습니다.");
+  await assertRoomRole(Number(sessionRows[0].roomId), userId, ["owner", "admin", "member"]);
+
+  await sql`
+    INSERT INTO room_exam_participants (session_id, user_id, user_answers, score_points, is_graded, last_seen_at)
+    VALUES (
+      ${sessionId},
+      ${userId},
+      ${JSON.stringify(userAnswers)},
+      ${JSON.stringify(scorePoints)},
+      ${isGraded},
+      CURRENT_TIMESTAMP
+    )
+    ON CONFLICT (session_id, user_id) DO UPDATE
+    SET user_answers = COALESCE(room_exam_participants.user_answers, '{}'::jsonb) || EXCLUDED.user_answers,
+        score_points = COALESCE(EXCLUDED.score_points, room_exam_participants.score_points),
+        is_graded = room_exam_participants.is_graded OR EXCLUDED.is_graded,
+        last_seen_at = CURRENT_TIMESTAMP
+  `;
+
+  return { success: true };
+}
+
+export async function finishRoomExamSession(sessionId: number, userId: string, autoExpire = false) {
+  await ensureTables();
+  const sql = getDb();
+  const sessionRows = await sql`
+    SELECT
+      room_id as "roomId",
+      status,
+      duration_seconds as "durationSeconds",
+      CASE
+        WHEN started_at IS NULL THEN NULL
+        ELSE EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) - EXTRACT(EPOCH FROM started_at)
+      END as "elapsedSeconds"
+    FROM room_exam_sessions
+    WHERE id = ${sessionId}
+    LIMIT 1
+  `;
+  const session = sessionRows[0];
+  if (!session) throw new Error("시험 세션을 찾지 못했습니다.");
+  await assertRoomRole(Number(session.roomId), userId, ["owner", "admin", "member"]);
+
+  if (autoExpire) {
+    const elapsedSeconds = session.elapsedSeconds == null ? 0 : Number(session.elapsedSeconds);
+    const durationSeconds = Number(session.durationSeconds ?? 0);
+    if (session.status !== "running" || durationSeconds <= 0 || elapsedSeconds < durationSeconds) {
+      return getRoomExamSession(sessionId, userId);
+    }
+  }
+
+  await sql`
+    INSERT INTO room_exam_participants (session_id, user_id, finished_at, last_seen_at)
+    VALUES (${sessionId}, ${userId}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT (session_id, user_id) DO UPDATE
+    SET finished_at = COALESCE(room_exam_participants.finished_at, CURRENT_TIMESTAMP),
+        last_seen_at = CURRENT_TIMESTAMP
+  `;
+
+  const counts = await sql`
+    SELECT
+      COUNT(*)::int as "participantCount",
+      COUNT(*) FILTER (WHERE finished_at IS NOT NULL)::int as "finishedCount"
+    FROM room_exam_participants
+    WHERE session_id = ${sessionId}
+  `;
+
+  if (counts[0]?.participantCount > 0 && counts[0].participantCount === counts[0].finishedCount) {
+    await sql`
+      UPDATE room_exam_sessions
+      SET status = 'finished', ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP)
+      WHERE id = ${sessionId}
+    `;
+  }
+
+  return getRoomExamSession(sessionId, userId);
 }
 
 export async function addRoomSheet(roomId: number, sheetId: number, userId: string) {

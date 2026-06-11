@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { getUserSheets, deleteAnswerSheet, shareAnswerSheet, unshareAnswerSheet, getAdminStatus } from "@/app/actions";
+import { getUserSheets, deleteAnswerSheet, shareAnswerSheet, unshareAnswerSheet, getAdminStatus, getUserProfile } from "@/app/actions";
 
 const SHEET_CACHE_PREFIX = "bidap:sheets:";
 
@@ -21,6 +21,11 @@ type SheetBucket = "active" | "wrong" | "new" | "done";
 type ShareBucket = "sharedMine" | "sharedReceived";
 type StatusFilter = "all" | SheetBucket | ShareBucket;
 type PurposeFilter = "all" | SheetPurpose;
+
+type UserProfile = {
+  nickname?: string | null;
+  email?: string | null;
+};
 
 type ScanResult = {
   id?: number;
@@ -94,6 +99,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [mySheets, setMySheets] = useState<ScanResult[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loadingSheets, setLoadingSheets] = useState(false);
   const [deletingSheetId, setDeletingSheetId] = useState<number | null>(null);
   const [sharingSheetId, setSharingSheetId] = useState<number | null>(null);
@@ -208,12 +214,19 @@ export default function DashboardPage() {
       if (!currentUser) {
         // 비로그인 유저는 로그인 게이트로 강제 이동시킵니다.
         setIsAdmin(false);
+        setProfile(null);
         router.push("/login");
       } else {
         setUser(currentUser);
         setLoading(false);
         void Promise.all([
           loadUserSheets(currentUser.uid),
+          getUserProfile(currentUser.uid, currentUser.email)
+            .then((userProfile) => setProfile(userProfile as UserProfile))
+            .catch((error) => {
+              console.error(error);
+              setProfile(null);
+            }),
           getAdminStatus(currentUser.email)
             .then((status) => setIsAdmin(status.isAdmin))
             .catch((error) => {
@@ -438,12 +451,19 @@ export default function DashboardPage() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/icon.svg" alt="비답" className="h-8 w-8 shrink-0" />
             <span className="truncate text-base font-black text-[#101612] sm:text-lg">비답 대시보드</span>
-            <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">DIDAP DASHBOARD</span>
+            <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">BIDAP DASHBOARD</span>
           </div>
           <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1.5 text-xs sm:gap-2">
             <span className="hidden max-w-[240px] truncate font-semibold text-[#566158] sm:inline">
-              {user?.email || "체험 모드 회원"}
+              {profile?.nickname || user?.email || "체험 모드 회원"}
             </span>
+            <button
+              type="button"
+              onClick={() => router.push("/mypage")}
+              className="h-10 whitespace-nowrap border border-[#214832] bg-white px-3 font-black text-[#214832] transition hover:bg-[#f2faf3] sm:h-auto sm:px-2.5 sm:py-1.5"
+            >
+              내 정보
+            </button>
             {isAdmin && (
               <button
                 type="button"

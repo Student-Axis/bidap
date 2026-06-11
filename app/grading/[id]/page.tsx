@@ -120,6 +120,7 @@ export default function GradingPage() {
   const [isGraded, setIsGraded] = useState(false);
   const [studyMode, setStudyMode] = useState<StudyMode>(getInitialStudyMode);
   const [workbookIndex, setWorkbookIndex] = useState(0);
+  const [omrMobileIndex, setOmrMobileIndex] = useState(0);
   const [workbookSubmitted, setWorkbookSubmitted] = useState<Record<string | number, boolean>>({});
   const [answerKindOverrides, setAnswerKindOverrides] = useState<Record<number, "choice" | "short">>({});
   const [scorePoints, setScorePoints] = useState<Record<number, number>>({});
@@ -142,10 +143,26 @@ export default function GradingPage() {
         typeof window !== "undefined"
           ? window.localStorage.getItem(`bidap_kind_overrides_${uid}_${sheetId}`)
           : null;
+      const storedWorkbookIndex =
+        typeof window !== "undefined"
+          ? Number(window.localStorage.getItem(`bidap_workbook_index_${uid}_${sheetId}`) ?? "0")
+          : 0;
+      const storedOmrIndex =
+        typeof window !== "undefined"
+          ? Number(window.localStorage.getItem(`bidap_omr_index_${uid}_${sheetId}`) ?? "0")
+          : 0;
+      const safeStoredWorkbookIndex = Number.isFinite(storedWorkbookIndex)
+        ? Math.min(Math.max(storedWorkbookIndex, 0), Math.max(0, target.answers.length - 1))
+        : 0;
+      const safeStoredOmrIndex = Number.isFinite(storedOmrIndex)
+        ? Math.min(Math.max(storedOmrIndex, 0), Math.max(0, target.answers.length - 1))
+        : 0;
       setActiveSheet(sheet);
       setAnswerKindOverrides(
         storedKindOverrides ? JSON.parse(storedKindOverrides) as Record<number, "choice" | "short"> : {},
       );
+      setWorkbookIndex(safeStoredWorkbookIndex);
+      setOmrMobileIndex(safeStoredOmrIndex);
       setStudyMode(getAllowedMode(sheet));
       setExamineeTitle(target.title);
       setExamineeSubject(target.pageLabel);
@@ -158,9 +175,14 @@ export default function GradingPage() {
       const progress = await getUserProgress(uid, sheetId);
       if (progress) {
         const nextScorePoints = progress.scorePoints ?? defaultScorePoints;
+        const hasAnyAnswer = Object.values(progress.userAnswers ?? {}).some((value) => String(value ?? "").trim() !== "");
+        const nextIsGraded = Boolean(progress.isGraded && hasAnyAnswer);
         setUserAnswers(progress.userAnswers ?? {});
-        setIsGraded(progress.isGraded ?? false);
+        setIsGraded(nextIsGraded);
         setScorePoints(nextScorePoints);
+        if (progress.isGraded && !hasAnyAnswer) {
+          void saveUserProgress(uid, sheetId, progress.userAnswers ?? {}, false, nextScorePoints);
+        }
         const submitted: Record<string | number, boolean> = {};
         target.answers.forEach((ans: ExtractedAnswer) => {
           if ((progress.userAnswers?.[ans.number] ?? "").trim() !== "") {
@@ -277,6 +299,28 @@ export default function GradingPage() {
     currentWorkbookValue.trim() !== "" &&
     currentWorkbookValue.trim() === currentWorkbookItem.answer.trim();
 
+  const moveToWorkbookIndex = (nextIndexOrUpdater: number | ((previous: number) => number)) => {
+    setWorkbookIndex((previous) => {
+      const rawNext =
+        typeof nextIndexOrUpdater === "function"
+          ? nextIndexOrUpdater(previous)
+          : nextIndexOrUpdater;
+      const next = Math.min(Math.max(rawNext, 0), Math.max(0, answersList.length - 1));
+      if (user && activeSheet?.id && typeof window !== "undefined") {
+        window.localStorage.setItem(`bidap_workbook_index_${user.uid}_${activeSheet.id}`, String(next));
+      }
+      return next;
+    });
+  };
+
+  const moveToOmrMobileIndex = (nextIndex: number) => {
+    const next = Math.min(Math.max(nextIndex, 0), Math.max(0, answersList.length - 1));
+    setOmrMobileIndex(next);
+    if (user && activeSheet?.id && typeof window !== "undefined") {
+      window.localStorage.setItem(`bidap_omr_index_${user.uid}_${activeSheet.id}`, String(next));
+    }
+  };
+
   const updateAnswer = (num: number, val: string) => {
     const next = { ...userAnswers, [num]: val };
     setUserAnswers(next);
@@ -315,6 +359,7 @@ export default function GradingPage() {
       return;
     }
 
+    const isCorrectNow = currentWorkbookValue.trim() === currentWorkbookItem.answer.trim();
     const nextSubmitted = {
       ...workbookSubmitted,
       [currentWorkbookItem.number]: true,
@@ -327,13 +372,16 @@ export default function GradingPage() {
         : value !== "" && value === item.answer.trim();
     });
     void syncProgress(userAnswers, willComplete);
+
+    if (isCorrectNow && workbookIndex < answersList.length - 1) {
+      window.setTimeout(() => {
+        moveToWorkbookIndex((prev) => prev + 1);
+      }, 1000);
+    }
   };
 
   const moveWorkbook = (direction: -1 | 1) => {
-    setWorkbookIndex((prev) => {
-      const next = Math.min(Math.max(prev + direction, 0), answersList.length - 1);
-      return next;
-    });
+    moveToWorkbookIndex((prev) => prev + direction);
   };
 
   const jumpToNextWorkbookTarget = () => {
@@ -345,7 +393,7 @@ export default function GradingPage() {
     });
 
     if (nextWrongOrEmpty >= 0) {
-      setWorkbookIndex(nextWrongOrEmpty);
+      moveToWorkbookIndex(nextWrongOrEmpty);
       return;
     }
 
@@ -353,7 +401,7 @@ export default function GradingPage() {
       const value = (userAnswers[item.number] ?? "").trim();
       return value === "" || value !== item.answer.trim();
     });
-    setWorkbookIndex(firstWrongOrEmpty >= 0 ? firstWrongOrEmpty : answersList.length - 1);
+    moveToWorkbookIndex(firstWrongOrEmpty >= 0 ? firstWrongOrEmpty : answersList.length - 1);
   };
 
   if (loading || !activeSheet) {
@@ -437,16 +485,16 @@ export default function GradingPage() {
       </div>
 
       {studyMode === "workbook" ? (
-        <div className="w-full max-w-7xl grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <section className="bg-white border border-[#cfd7cc] p-5 shadow-xs">
+        <div className="w-full max-w-7xl grid gap-3 pb-28 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-4 lg:pb-0">
+          <section className="bg-white border border-[#cfd7cc] p-4 shadow-xs sm:p-5">
             <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-xs font-bold text-[#566158]">문제집 모드 · 한 문제 입력 후 즉시 채점</p>
-                <h3 className="mt-1 text-xl font-black text-[#101612]">
+                <h3 className="mt-1 text-3xl font-black text-[#101612] sm:text-xl">
                   {currentWorkbookItem?.number ?? "-"}번 문제
                 </h3>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-[1fr_auto] items-center gap-2 sm:flex">
                 {currentWorkbookItem && (
                   <button
                     type="button"
@@ -456,19 +504,19 @@ export default function GradingPage() {
                         currentWorkbookItem.kind === "choice" ? "short" : "choice",
                       )
                     }
-                    className="h-10 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
+                    className="h-11 border border-[#214832] bg-[#eef6e9] px-3 text-sm font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer sm:h-10 sm:text-xs"
                   >
                     {currentWorkbookItem.kind === "choice" ? "주관식으로 변경" : "객관식으로 변경"}
                   </button>
                 )}
-                <div className="text-xs font-bold text-[#566158]">
+                <div className="text-right text-sm font-black text-[#566158] sm:text-xs sm:font-bold">
                   {workbookIndex + 1} / {answersList.length}
                 </div>
               </div>
             </div>
 
             {currentWorkbookItem && (
-              <div className="py-8">
+              <div className="py-6 sm:py-8">
                 {currentWorkbookItem.kind === "choice" ? (
                   <div className="grid grid-cols-5 gap-2 sm:max-w-md">
                     {[1, 2, 3, 4, 5].map((choice) => {
@@ -479,7 +527,7 @@ export default function GradingPage() {
                           key={choice}
                           type="button"
                           onClick={() => updateAnswer(currentWorkbookItem.number, selected ? "" : value)}
-                          className={`h-14 border-2 text-lg font-black transition cursor-pointer ${
+                          className={`h-16 border-2 text-xl font-black transition cursor-pointer sm:h-14 sm:text-lg ${
                             selected
                               ? "border-[#214832] bg-[#214832] text-white"
                               : "border-[#cbd5e1] bg-[#f8fafc] text-[#1e293b] hover:bg-white"
@@ -496,25 +544,25 @@ export default function GradingPage() {
                     value={currentWorkbookValue}
                     onChange={(event) => updateAnswer(currentWorkbookItem.number, event.target.value)}
                     placeholder="단답형 답 입력"
-                    className="h-14 w-full max-w-md border-2 border-[#cbd5e1] bg-[#f8fafc] px-4 text-center font-mono text-lg font-black focus:border-[#214832] focus:outline-hidden"
+                    className="h-16 w-full max-w-md border-2 border-[#cbd5e1] bg-[#f8fafc] px-4 text-center font-mono text-xl font-black focus:border-[#214832] focus:outline-hidden sm:h-14 sm:text-lg"
                   />
                 )}
 
-                <div className="mt-6 min-h-16">
+                <div className="mt-5 min-h-16">
                   {currentWorkbookSubmitted && (
                     currentWorkbookCorrect ? (
-                      <div className="border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700">
-                        O 정답입니다. 다음 문제로 넘어가도 좋아요.
+                      <div className="border border-emerald-300 bg-emerald-50 px-4 py-3 text-base font-black text-emerald-700 sm:text-sm">
+                        O 정답입니다. 1초 뒤 다음 문제로 이동합니다.
                       </div>
                     ) : (
-                      <div className="border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-600">
+                      <div className="border border-rose-300 bg-rose-50 px-4 py-3 text-base font-black text-rose-600 sm:text-sm">
                         X 다시 풀어보세요. 정답 번호는 공개하지 않습니다.
                       </div>
                     )
                   )}
                 </div>
 
-                <div className="mt-4 flex flex-wrap gap-2">
+                <div className="mt-4 hidden flex-wrap gap-2 sm:flex">
                   <button
                     type="button"
                     onClick={() => moveWorkbook(-1)}
@@ -546,11 +594,46 @@ export default function GradingPage() {
                     다음
                   </button>
                 </div>
+
+                <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#cfd7cc] bg-white p-3 shadow-lg sm:hidden">
+                  <div className="grid grid-cols-[52px_1fr_52px] gap-2">
+                    <button
+                      type="button"
+                      onClick={() => moveWorkbook(-1)}
+                      disabled={workbookIndex === 0}
+                      className="h-12 border border-[#214832] bg-white text-sm font-black text-[#214832] disabled:opacity-40"
+                    >
+                      이전
+                    </button>
+                    <button
+                      type="button"
+                      onClick={submitWorkbookAnswer}
+                      className="h-12 border border-[#214832] bg-[#214832] text-sm font-black text-white"
+                    >
+                      이 문제 채점
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveWorkbook(1)}
+                      disabled={workbookIndex === answersList.length - 1}
+                      className="h-12 border border-[#214832] bg-white text-sm font-black text-[#214832] disabled:opacity-40"
+                    >
+                      다음
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={jumpToNextWorkbookTarget}
+                    className="mt-2 h-10 w-full border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832]"
+                  >
+                    다음 미완료/오답으로 이동
+                  </button>
+                </div>
               </div>
             )}
           </section>
 
-          <aside className="bg-white border border-[#cfd7cc] p-5 shadow-xs">
+          <aside className="bg-white border border-[#cfd7cc] p-4 shadow-xs sm:p-5">
             <h3 className="text-sm font-black text-[#101612]">문제집 진행</h3>
             <div className="mt-4 grid grid-cols-3 gap-2 text-center">
               <div className="border border-[#dfe4dc] bg-[#f8fafc] p-3">
@@ -566,7 +649,7 @@ export default function GradingPage() {
                 <p className="mt-1 text-[10px] font-bold text-[#667067]">남음</p>
               </div>
             </div>
-            <div className="mt-5 grid grid-cols-8 gap-1.5">
+            <div className="mt-5 grid grid-cols-6 gap-1.5 min-[420px]:grid-cols-8">
               {answersList.map((item, index) => {
                 const value = (userAnswers[item.number] ?? "").trim();
                 const submitted = workbookSubmitted[item.number] ?? false;
@@ -575,8 +658,8 @@ export default function GradingPage() {
                   <button
                     key={item.number}
                     type="button"
-                    onClick={() => setWorkbookIndex(index)}
-                    className={`aspect-square text-[10px] font-black border cursor-pointer ${
+                    onClick={() => moveToWorkbookIndex(index)}
+                    className={`aspect-square text-xs font-black border cursor-pointer sm:text-[10px] ${
                       workbookIndex === index
                         ? "ring-2 ring-[#214832] ring-offset-1"
                         : ""
@@ -620,6 +703,8 @@ export default function GradingPage() {
           }}
           period={period}
           setPeriod={setPeriod}
+          mobileActiveIndex={omrMobileIndex}
+          onMobileActiveIndexChange={moveToOmrMobileIndex}
         />
       )}
     </main>

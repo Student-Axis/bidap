@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState, useMemo } from "react";
 
 type ExtractedAnswer = {
   number: number;
@@ -33,6 +33,8 @@ type OmrLayoutProps = {
   onAction: () => void;
   period: string;
   setPeriod: (val: string) => void;
+  mobileActiveIndex?: number;
+  onMobileActiveIndexChange?: (index: number) => void;
 };
 
 export default function OmrLayout({
@@ -52,14 +54,17 @@ export default function OmrLayout({
   onAction,
   period,
   setPeriod,
+  mobileActiveIndex,
+  onMobileActiveIndexChange,
 }: OmrLayoutProps) {
   
   // 모바일 "한 문제 집중 모드"를 제어하기 위한 포커스 인덱스 상태
-  const [mobileActiveIndex, setMobileActiveIndex] = useState(0);
+  const [internalMobileActiveIndex, setInternalMobileActiveIndex] = useState(0);
+  const currentMobileActiveIndex = mobileActiveIndex ?? internalMobileActiveIndex;
   const activeIndex =
     answersList.length === 0
       ? 0
-      : Math.min(mobileActiveIndex, answersList.length - 1);
+      : Math.min(currentMobileActiveIndex, answersList.length - 1);
   const activeItem = answersList[activeIndex];
   const [questionCountDraft, setQuestionCountDraft] = useState<string | null>(null);
   const questionCountValue = questionCountDraft ?? (questionCount !== undefined ? String(questionCount) : "");
@@ -80,6 +85,21 @@ export default function OmrLayout({
     setQuestionCountDraft(null);
   };
 
+  const moveMobileActiveIndex = useCallback((nextIndexOrUpdater: number | ((previous: number) => number)) => {
+    const rawNext =
+      typeof nextIndexOrUpdater === "function"
+        ? nextIndexOrUpdater(activeIndex)
+        : nextIndexOrUpdater;
+    const next = Math.min(Math.max(rawNext, 0), Math.max(0, answersList.length - 1));
+
+    if (onMobileActiveIndexChange) {
+      onMobileActiveIndexChange(next);
+      return;
+    }
+
+    setInternalMobileActiveIndex(next);
+  }, [activeIndex, answersList.length, onMobileActiveIndexChange]);
+
   // OMR 가로 정렬 다단 구조 가공 (데스크톱 전용)
   const columnCount = Math.ceil(answersList.length / 20);
   const chunkedColumns = Array.from({ length: columnCount }, (_, i) => {
@@ -92,7 +112,7 @@ export default function OmrLayout({
     // 선택을 기입했고, 다음 문항이 존재할 시 아주 부드럽게 자동 스크롤 전진
     if (value !== "") {
       setTimeout(() => {
-        setMobileActiveIndex((prev) => {
+        moveMobileActiveIndex((prev) => {
           if (prev < answersList.length - 1) return prev + 1;
           return prev;
         });
@@ -121,13 +141,13 @@ export default function OmrLayout({
 
       if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
         event.preventDefault();
-        setMobileActiveIndex((prev) => Math.max(0, prev - 1));
+        moveMobileActiveIndex((prev) => Math.max(0, prev - 1));
         return;
       }
 
       if (event.key === "ArrowRight" || event.key === "ArrowDown") {
         event.preventDefault();
-        setMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1));
+        moveMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1));
         return;
       }
 
@@ -145,7 +165,7 @@ export default function OmrLayout({
         event.preventDefault();
         onChangeAnswer(item.number, event.key);
         setTimeout(() => {
-          setMobileActiveIndex((prev) => {
+          moveMobileActiveIndex((prev) => {
             if (prev < answersList.length - 1) return prev + 1;
             return prev;
           });
@@ -161,7 +181,7 @@ export default function OmrLayout({
 
     window.addEventListener("keydown", handleKeyboardMarking);
     return () => window.removeEventListener("keydown", handleKeyboardMarking);
-  }, [activeIndex, answersList, isGraded, mode, onChangeAnswer, userAnswers]);
+  }, [activeIndex, answersList, isGraded, mode, moveMobileActiveIndex, onChangeAnswer, userAnswers]);
 
   // 진행 통계 계산
   const answeredCount = useMemo(() => {
@@ -296,7 +316,7 @@ export default function OmrLayout({
                     return (
                       <div
                         key={item.number}
-                        onClick={() => setMobileActiveIndex(itemGlobalIndex)}
+                        onClick={() => moveMobileActiveIndex(itemGlobalIndex)}
                         className={`flex items-center justify-between p-1 text-xs gap-1.5 h-[34px] transition cursor-pointer ${
                           isActive ? "ring-2 ring-[#214832] ring-inset" : ""
                         } ${
@@ -336,7 +356,7 @@ export default function OmrLayout({
                                     type="button"
                                     disabled={mode === "grading" && isGraded}
                                     onClick={() => {
-                                      setMobileActiveIndex(itemGlobalIndex);
+                                      moveMobileActiveIndex(itemGlobalIndex);
                                       onChangeAnswer(item.number, isSelected ? "" : valStr);
                                     }}
                                     className={`w-5.5 h-5.5 rounded-full border flex items-center justify-center text-[9px] font-black transition cursor-pointer ${
@@ -358,7 +378,7 @@ export default function OmrLayout({
                               value={userVal}
                               disabled={mode === "grading" && isGraded}
                               placeholder="정답"
-                              onFocus={() => setMobileActiveIndex(itemGlobalIndex)}
+                              onFocus={() => moveMobileActiveIndex(itemGlobalIndex)}
                               onChange={(e) => onChangeAnswer(item.number, e.target.value)}
                               className="w-[110px] h-5.5 border border-gray-300 text-center font-mono font-bold text-[10px] focus:border-rose-500 focus:outline-hidden"
                             />
@@ -521,7 +541,7 @@ export default function OmrLayout({
               <button
                 type="button"
                 disabled={activeIndex === 0}
-                onClick={() => setMobileActiveIndex((prev) => Math.max(0, prev - 1))}
+                onClick={() => moveMobileActiveIndex((prev) => Math.max(0, prev - 1))}
                 className="h-11 border border-gray-300 bg-white px-2 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
               >
                 &lt; 이전 문항
@@ -538,7 +558,7 @@ export default function OmrLayout({
               <button
                 type="button"
                 disabled={activeIndex === answersList.length - 1}
-                onClick={() => setMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1))}
+                onClick={() => moveMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1))}
                 className="h-11 border border-gray-300 bg-white px-2 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
               >
                 다음 문항 &gt;
@@ -561,7 +581,7 @@ export default function OmrLayout({
                 <button
                   key={item.number}
                   type="button"
-                  onClick={() => setMobileActiveIndex(idx)}
+                  onClick={() => moveMobileActiveIndex(idx)}
                   className={`aspect-square min-h-9 text-[10px] font-bold border transition flex items-center justify-center cursor-pointer ${
                     isCurrent
                       ? "ring-2 ring-slate-800 ring-offset-1 font-black"

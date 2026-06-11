@@ -80,85 +80,48 @@ function readFileAsDataUrl(file: File) {
   });
 }
 
-function normalizeOcrDigit(value: string) {
-  return value.replace(/[①②③④⑤]/g, (match) => {
-    return { "①": "1", "②": "2", "③": "3", "④": "4", "⑤": "5" }[match] ?? match;
-  });
-}
-
-function buildScanResultFromOcrText(text: string, fallbackTitle: string): ScanResult {
-  const normalizedText = normalizeOcrDigit(text)
-    .replace(/[|()[\]{}:;,]/g, " ")
-    .replace(/[^\d./+\-\s]/g, " ");
-  const tokens = normalizedText.match(/\d+(?:[./+\-]\d+)*/g) ?? [];
-  const answers: ExtractedAnswer[] = [];
-
-  for (let index = 0; index < tokens.length - 1; index += 2) {
-    const number = Number(tokens[index]);
-    const answer = tokens[index + 1];
-    if (!Number.isInteger(number) || number <= 0 || !answer) continue;
-
-    answers.push({
-      number,
-      answer,
-      kind: /^[1-5]$/.test(answer) ? "choice" : "short",
-      confidence: 65,
-      column: Math.floor(answers.length / 20) + 1,
-    });
-  }
-
-  const sortedAnswers = answers
-    .filter((item, index, list) => list.findIndex((candidate) => candidate.number === item.number) === index)
-    .sort((left, right) => left.number - right.number);
-
-  if (sortedAnswers.length < 3) {
-    throw new Error("로컬 OCR로 정답 번호를 충분히 읽지 못했습니다. 정답표를 더 크게, 수평에 가깝게 찍어 주세요.");
-  }
-
-  const inferredColumns = sortedAnswers.length >= 80 ? 5 : sortedAnswers.length >= 40 ? 4 : sortedAnswers.length >= 20 ? 2 : 1;
-
-  return {
-    title: fallbackTitle.replace(/\.[^.]+$/, "") || "로컬 OCR 빠답 스캔",
-    pageLabel: `${sortedAnswers[0].number}-${sortedAnswers[sortedAnswers.length - 1].number}`,
-    columns: inferredColumns,
-    answers: sortedAnswers.map((item, index) => ({
-      ...item,
-      column: Math.floor(index / Math.max(1, Math.ceil(sortedAnswers.length / inferredColumns))) + 1,
-    })),
-    warnings: [
-      "Chipp API 제한으로 브라우저 로컬 OCR을 사용했습니다. 저장 전 번호와 답을 꼭 확인해 주세요.",
-      "로컬 OCR은 흐린 사진, 기울어진 표, 작은 원문자에서 오인식이 있을 수 있습니다.",
-    ],
-    ocrText: text,
-  };
-}
-
-async function extractAnswersWithLocalOcr(file: File, onProgress: (progress: number, label: string) => void) {
+async function readImageAsOptimizedDataUrl(file: File) {
   if (!file.type.startsWith("image/")) {
-    throw new Error("현재 PDF 로컬 OCR은 지원하지 않습니다. PDF는 이미지로 캡처해서 올리거나 Chipp 유료 플랜을 연결해 주세요.");
+    return readFileAsDataUrl(file);
   }
 
-  onProgress(42, "Chipp 제한 감지: 로컬 OCR 엔진 준비 중");
-  const Tesseract = await import("tesseract.js");
-  const worker = await Tesseract.createWorker("eng", undefined, {
-    logger: (message) => {
-      if (message.status === "recognizing text") {
-        onProgress(50 + Math.round(message.progress * 42), "브라우저에서 빠답 숫자를 읽는 중");
-      }
-    },
-  });
-
+  const objectUrl = URL.createObjectURL(file);
   try {
-    await worker.setParameters({
-      tessedit_pageseg_mode: Tesseract.PSM.SPARSE_TEXT,
-      tessedit_char_whitelist: "0123456789①②③④⑤./+- ",
-      preserve_interword_spaces: "1",
-    });
-    const result = await worker.recognize(file);
-    return buildScanResultFromOcrText(result.data.text, file.name);
+    const image = new Image();
+    image.src = objectUrl;
+    await image.decode();
+
+    const maxSide = 1600;
+    const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      return readFileAsDataUrl(file);
+    }
+
+    context.drawImage(image, 0, 0, width, height);
+    return canvas.toDataURL("image/jpeg", 0.86);
+  } catch {
+    return readFileAsDataUrl(file);
   } finally {
-    await worker.terminate();
+    URL.revokeObjectURL(objectUrl);
   }
+}
+
+function getAutoOcrTitle(result: ScanResult) {
+  const cleanTitle = result.title.trim();
+  if (cleanTitle && cleanTitle !== "AI 빠답 스캔") {
+    return cleanTitle;
+  }
+
+  return result.pageLabel?.trim()
+    ? `OCR 정답지 ${result.pageLabel.trim()}`
+    : "OCR 빠답 정답지";
 }
 
 export default function CreateOcrPage() {
@@ -203,40 +166,33 @@ export default function CreateOcrPage() {
 
       setOcrProgress(15);
       setOcrScanLabel("파일을 AI 입력으로 변환 중");
-      const dataUrl = await readFileAsDataUrl(file);
+      const dataUrl = await readImageAsOptimizedDataUrl(file);
       setOcrProgress(35);
-      setOcrScanLabel("AI가 빠답 번호와 답만 추출 중");
-      let parsed: ScanResult;
-      try {
-        parsed = await extractAnswersWithVision({
-          fileName: file.name,
-          mimeType: file.type || "application/octet-stream",
-          dataUrl,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "";
-        if (!message.startsWith("CHIPP_PAID_PLAN_REQUIRED::")) {
-          throw error;
-        }
-        parsed = await extractAnswersWithLocalOcr(file, (progress, label) => {
-          setOcrProgress(progress);
-          setOcrScanLabel(label);
-        });
-      }
+      setOcrScanLabel("AI가 이미지를 읽고 JSON 정답 데이터로 정리 중");
+      const parsed = await extractAnswersWithVision({
+        fileName: file.name,
+        mimeType: file.type || "application/octet-stream",
+        dataUrl,
+      });
       setOcrResult(parsed);
+      setOcrTitleInput((prev) => prev.trim() || getAutoOcrTitle(parsed));
       setOcrProgress(100);
       setOcrStatus("ready");
       setOcrScanLabel("스캔 완료");
     } catch (e) {
       console.error(e);
-      alert(e instanceof Error ? e.message : "이미지/PDF AI 스캔 실패");
+      alert(e instanceof Error ? e.message : "AI 이미지 스캔 실패");
       setOcrStatus("idle");
     }
   };
 
-  const handleSaveOcrSheet = async () => {
+  const handleSaveOcrSheet = async (options?: { useAutoTitle?: boolean }) => {
     if (!user || !ocrResult || saving) return;
-    if (!ocrTitleInput.trim()) {
+    const finalTitle = options?.useAutoTitle
+      ? ocrTitleInput.trim() || getAutoOcrTitle(ocrResult)
+      : ocrTitleInput.trim();
+
+    if (!finalTitle) {
       alert("정답지 타이틀 명칭을 기입해 주세요.");
       return;
     }
@@ -252,7 +208,7 @@ export default function CreateOcrPage() {
       const selectedSubject =
         MOCK_SUBJECTS.find((item) => item.value === mockSubject)?.label ?? ocrResult.pageLabel;
       const sheetPayload = {
-        title: ocrTitleInput,
+        title: finalTitle,
         pageLabel: purpose === "mock" ? selectedSubject : ocrResult.pageLabel,
         columns: ocrResult.columns,
         answers: normalizedAnswers,
@@ -295,7 +251,7 @@ export default function CreateOcrPage() {
       )}
       <div className="mx-auto max-w-4xl">
         <div className="mb-6 flex items-center justify-between">
-          <h2 className="text-xl font-bold">AI 빠답 이미지/PDF 스캔</h2>
+          <h2 className="text-xl font-bold">AI 빠답 이미지 스캔</h2>
           <button
             onClick={() => router.push("/")}
             className="text-xs font-semibold text-[#566158] border border-[#cfd7cc] bg-white px-3 py-1.5 hover:bg-[#f1f4ef] cursor-pointer"
@@ -311,7 +267,7 @@ export default function CreateOcrPage() {
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={ocrPreviewUrl} alt="지면 사진" className="w-full h-full object-cover" />
               ) : (
-                <span className="text-xs text-[#b9c3ba]">이미지/PDF 업로드 대기</span>
+                <span className="text-xs text-[#b9c3ba]">이미지 업로드 대기</span>
               )}
 
               {ocrStatus === "scanning" && (
@@ -328,7 +284,7 @@ export default function CreateOcrPage() {
               ref={fileInputRef}
               className="hidden"
               type="file"
-              accept="image/*,application/pdf"
+              accept="image/*"
               capture="environment"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -343,7 +299,7 @@ export default function CreateOcrPage() {
               onClick={() => fileInputRef.current?.click()}
               className="h-11 bg-[#17201b] hover:bg-[#29372f] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
             >
-              이미지/PDF 선택해서 AI 스캔
+              이미지 선택해서 AI 스캔
             </button>
           </div>
 
@@ -443,18 +399,29 @@ export default function CreateOcrPage() {
                   </div>
                 </div>
               ) : (
-                <p className="mt-4 text-xs text-[#667067]">빠답 이미지나 PDF를 올리면 AI가 문항 번호와 답만 JSON으로 추출합니다.</p>
+                <p className="mt-4 text-xs text-[#667067]">빠답 이미지를 올리면 AI가 직접 읽고 문항 번호와 답만 JSON으로 추출합니다.</p>
               )}
             </div>
 
             {ocrResult && (
-              <button
-                onClick={handleSaveOcrSheet}
-                disabled={saving}
-                className="mt-6 h-11 bg-[#214832] hover:bg-[#153021] text-white text-xs font-bold cursor-pointer disabled:cursor-wait disabled:opacity-70"
-              >
-                정답 정보를 저장하고 OMR 채점 패널 활성화
-              </button>
+              <div className="mt-6 grid gap-2 sm:grid-cols-[1.2fr_1fr]">
+                <button
+                  type="button"
+                  onClick={() => void handleSaveOcrSheet({ useAutoTitle: true })}
+                  disabled={saving}
+                  className="h-12 border border-[#214832] bg-[#214832] px-3 text-sm font-black text-white hover:bg-[#153021] cursor-pointer disabled:cursor-wait disabled:opacity-70"
+                >
+                  OCR 결과 바로 답지로 올리기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveOcrSheet()}
+                  disabled={saving}
+                  className="h-12 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer disabled:cursor-wait disabled:opacity-70"
+                >
+                  제목 확인 후 저장
+                </button>
+              </div>
             )}
           </div>
         </div>
