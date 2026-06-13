@@ -175,7 +175,7 @@ export default function RoomsPage() {
           onClick={() => setActionMenuOpen(false)}
         >
           <div
-            className="bidap-room-action-menu grid w-[min(280px,calc(100vw-32px))] gap-2"
+            className="bidap-room-action-menu grid w-[min(280px,calc(100vw-32px))] gap-2 rounded-2xl border border-[#cfd7cc] bg-white p-3 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
             <button
@@ -184,7 +184,7 @@ export default function RoomsPage() {
                 setActionMenuOpen(false);
                 setModalMode("create");
               }}
-              className="min-h-14 border border-[#214832] bg-[#214832] px-4 text-left text-sm font-black text-white shadow-lg"
+              className="min-h-14 rounded-xl border border-[#214832] bg-[#214832] px-4 text-left text-sm font-black text-white"
             >
               방 추가
               <span className="mt-1 block text-xs font-bold text-white/80">새 스터디 방을 만듭니다.</span>
@@ -195,7 +195,7 @@ export default function RoomsPage() {
                 setActionMenuOpen(false);
                 setModalMode("join");
               }}
-              className="min-h-14 border border-[#214832] bg-white px-4 text-left text-sm font-black text-[#214832] shadow-lg"
+              className="min-h-14 rounded-xl border border-[#214832] bg-white px-4 text-left text-sm font-black text-[#214832]"
             >
               방 참여
               <span className="mt-1 block text-xs font-bold text-[#667067]">초대 코드 또는 링크를 입력합니다.</span>
@@ -204,19 +204,21 @@ export default function RoomsPage() {
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={() => setActionMenuOpen((open) => !open)}
-        className="bidap-room-fab z-50 flex h-16 w-16 items-center justify-center rounded-full border border-[#214832] bg-[#214832] text-3xl font-black leading-none text-white shadow-xl transition hover:bg-[#183625]"
-        aria-label="방 액션 열기"
-        aria-expanded={actionMenuOpen}
-      >
-        +
-      </button>
+      {!modalMode && (
+        <button
+          type="button"
+          onClick={() => setActionMenuOpen((open) => !open)}
+          className="bidap-room-fab flex h-16 w-16 items-center justify-center rounded-full border border-[#214832] bg-[#214832] text-3xl font-black leading-none text-white shadow-xl transition hover:bg-[#183625]"
+          aria-label="방 액션 열기"
+          aria-expanded={actionMenuOpen}
+        >
+          +
+        </button>
+      )}
 
       {modalMode && (
         <div
-          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/45 px-3 sm:items-center sm:py-6"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 px-3 py-4 sm:py-6"
           role="dialog"
           aria-modal="true"
           onClick={() => {

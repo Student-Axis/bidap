@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { Loader2, Pencil, QrCode, Share2, Trash2, Unlink, X } from "lucide-react";
-import { APP_VERSION_LABEL } from "@/lib/version";
 import {
   getUserSheets,
   getUserSheetGroups,
@@ -87,11 +86,14 @@ function getBucket(sheet: ScanResult): SheetBucket {
   const correctCount = getCorrectCount(sheet);
   const totalCount = sheet.answers.length;
 
-  if (totalCount > 0 && answeredCount >= totalCount && correctCount < totalCount) {
-    return "wrong";
-  }
-  if (sheet.isGraded || (totalCount > 0 && correctCount === totalCount)) {
+  if (totalCount > 0 && answeredCount >= totalCount) {
     return "done";
+  }
+  if (sheet.isGraded) {
+    return "done";
+  }
+  if (answeredCount > correctCount) {
+    return "wrong";
   }
   if (answeredCount > 0) {
     return "active";
@@ -135,6 +137,7 @@ export default function DashboardPage() {
   const [groupEditor, setGroupEditor] = useState<{ mode: "create" | "edit"; group?: AnswerSheetGroup } | null>(null);
   const [groupName, setGroupName] = useState("");
   const [selectedGroupSheetIds, setSelectedGroupSheetIds] = useState<number[]>([]);
+  const [expandedGroupIds, setExpandedGroupIds] = useState<number[]>([]);
   const [groupSheetSearch, setGroupSheetSearch] = useState("");
   const [savingGroup, setSavingGroup] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -280,7 +283,12 @@ export default function DashboardPage() {
   const loadUserGroups = useCallback(async (uid: string) => {
     try {
       const data = await getUserSheetGroups(uid);
-      setSheetGroups(data as AnswerSheetGroup[]);
+      const groups = data as AnswerSheetGroup[];
+      setSheetGroups(groups);
+      setExpandedGroupIds((current) => {
+        const groupIds = new Set(groups.map((group) => group.id));
+        return current.filter((id) => groupIds.has(id));
+      });
     } catch (error) {
       console.error(error);
     }
@@ -371,6 +379,13 @@ export default function DashboardPage() {
       }
       return Array.from(new Set([...prev, ...visibleGroupSheetIds]));
     });
+  };
+
+  const toggleGroupDetail = (groupId: number, event: React.MouseEvent) => {
+    event.stopPropagation();
+    setExpandedGroupIds((current) =>
+      current.includes(groupId) ? current.filter((id) => id !== groupId) : [...current, groupId],
+    );
   };
 
   const handleSaveGroup = async () => {
@@ -519,9 +534,14 @@ export default function DashboardPage() {
   const renderSheetRow = (sheet: ScanResult) => {
     const answeredCount = getAnsweredCount(sheet);
     const totalCount = sheet.answers.length;
-    const progressRate = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
-    const bucket = getBucket(sheet);
-    const bucketLabel = bucket === "active" ? "진행중" : bucket === "wrong" ? "오답" : bucket === "done" ? "완료" : "대기";
+    const correctCount = sheet.answers.filter((item) => {
+      const userAnswer = String(sheet.userAnswers?.[item.number] ?? "").trim();
+      return userAnswer !== "" && userAnswer === item.answer.trim();
+    }).length;
+    const wrongCount = Math.max(0, answeredCount - correctCount);
+    const correctBarRate = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+    const wrongBarRate = totalCount > 0 ? Math.round((wrongCount / totalCount) * 100) : 0;
+    const accuracyRate = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
 
     return (
       <div
@@ -529,41 +549,27 @@ export default function DashboardPage() {
         onClick={() => router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
         className="cursor-pointer border-b border-[#edf0ec] px-3 py-3.5 transition last:border-b-0 hover:bg-[#fbfcfa] group"
       >
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 sm:items-center sm:gap-3">
           <div className="min-w-0">
-            <div className="flex min-w-0 items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                  <p className="min-w-0 truncate text-sm font-black text-[#101612] group-hover:text-[#214832]">
-                    {sheet.title}
-                  </p>
-                  <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
-                    {getPurposeLabel(sheet.purpose)}
-                  </span>
-                  {sheet.importedFromShare && (
-                    <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
-                      가져온 답지
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
-                  {sheet.pageLabel || "과목 미입력"} · {answeredCount}/{totalCount}문항
-                </p>
-              </div>
-              <span className="shrink-0 border border-[#dfe4dc] bg-white px-2 py-1 text-center text-[11px] font-black text-[#214832]">
-                {bucketLabel}
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <p className="min-w-0 truncate text-sm font-black text-[#101612] group-hover:text-[#214832]">
+                {sheet.title}
+              </p>
+              <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
+                {getPurposeLabel(sheet.purpose)}
               </span>
+              {sheet.importedFromShare && (
+                <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
+                  가져온 답지
+                </span>
+              )}
             </div>
-
-            <div className="mt-2 grid grid-cols-[minmax(0,1fr)_22px] items-center gap-1.5">
-              <div className="h-1.5 overflow-hidden bg-[#e5e9e2]">
-                <div className="h-full bg-[#214832]" style={{ width: `${progressRate}%` }} />
-              </div>
-              <p className="text-right text-[6px] font-bold leading-none text-[#667067]">{progressRate}%</p>
-            </div>
+            <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
+              {sheet.pageLabel || "과목 미입력"} · {answeredCount}/{totalCount}문항
+            </p>
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-1.5">
+          <div className="flex shrink-0 items-start justify-end gap-1.5">
             <button
               type="button"
               onClick={(event) => void handleShare(sheet, event)}
@@ -617,12 +623,24 @@ export default function DashboardPage() {
             </button>
           </div>
         </div>
+
+        <div className="mt-3 grid w-full grid-cols-[minmax(0,1fr)_86px] items-center gap-2">
+          <div className="flex h-2 overflow-hidden bg-[#e5e9e2]">
+            <div className="h-full bg-[#214832]" style={{ width: `${correctBarRate}%` }} />
+            <div className="h-full bg-[#c24132]" style={{ width: `${wrongBarRate}%` }} />
+          </div>
+          <div className="text-right leading-none">
+            <p className="text-xs font-black text-[#214832]">정답률 {accuracyRate}%</p>
+            <p className="mt-1 text-[11px] font-black text-[#c24132]">오답 {wrongCount}</p>
+          </div>
+        </div>
       </div>
     );
   };
 
   const renderGroupRow = (group: AnswerSheetGroup) => {
     const canShare = !group.importedFromShare && !group.sheets.some((sheet) => sheet.importedFromShare);
+    const isExpanded = expandedGroupIds.includes(group.id);
 
     return (
       <div key={`group-${group.id}`} className="border-b border-[#edf0ec] px-3 py-3.5 last:border-b-0">
@@ -645,7 +663,7 @@ export default function DashboardPage() {
                   )}
                 </div>
                 <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
-                  {group.sheets.map((sheet) => sheet.title).join(" · ") || "정답지 없음"}
+                  {group.sheets.length > 0 ? "포함된 정답지는 자세히에서 확인" : "정답지 없음"}
                 </p>
               </div>
               {group.isShared && (
@@ -657,6 +675,15 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex shrink-0 items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={(event) => toggleGroupDetail(group.id, event)}
+              aria-label={`${group.name} 상세 보기`}
+              title={isExpanded ? "접기" : "자세히"}
+              className="h-10 border border-[#214832] bg-white px-2.5 text-[11px] font-black text-[#214832] hover:bg-[#eef6e9] cursor-pointer md:h-8"
+            >
+              {isExpanded ? "접기" : "자세히"}
+            </button>
             {group.isShared ? (
               <>
                 <button
@@ -712,6 +739,37 @@ export default function DashboardPage() {
             </button>
           </div>
         </div>
+
+        {isExpanded && (
+          <div className="mt-3 grid gap-2 border-t border-[#edf0ec] pt-3 sm:grid-cols-2">
+            {group.sheets.length === 0 ? (
+              <p className="text-xs font-bold text-[#8a948c] sm:col-span-2">그룹에 포함된 정답지가 없습니다.</p>
+            ) : (
+              group.sheets.map((sheet) => (
+                <button
+                  key={`${group.id}-${sheet.id ?? sheet.title}`}
+                  type="button"
+                  onClick={() => sheet.id && router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
+                  className="min-w-0 border border-[#dfe4dc] bg-[#fbfcfa] px-3 py-2 text-left hover:border-[#214832] hover:bg-white"
+                >
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-black text-[#101612]">{sheet.title}</p>
+                      <p className="mt-0.5 truncate text-[11px] font-semibold text-[#667067]">
+                        {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
+                      </p>
+                    </div>
+                    {sheet.importedFromShare && (
+                      <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
+                        공유
+                      </span>
+                    )}
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        )}
       </div>
     );
   };
@@ -734,13 +792,6 @@ export default function DashboardPage() {
             <img src="/icon.svg" alt="비답" className="h-8 w-8 shrink-0" />
             <span className="truncate text-base font-black text-[#101612] sm:text-lg">비답 대시보드</span>
             <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">BIDAP DASHBOARD</span>
-            <button
-              type="button"
-              onClick={() => router.push("/version")}
-              className="hidden border border-[#cfd7cc] bg-white px-2 py-0.5 text-[10px] font-black text-[#566158] hover:bg-[#f8fafc] sm:inline"
-            >
-              {APP_VERSION_LABEL}
-            </button>
           </div>
           <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1.5 text-xs sm:gap-2">
             <span className="hidden max-w-[240px] truncate font-semibold text-[#566158] sm:inline">
@@ -775,8 +826,8 @@ export default function DashboardPage() {
       <section className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
         <div className="grid gap-3 sm:gap-4">
           <div className="grid gap-3">
-            <div className="overflow-x-auto border border-[#cfd7cc] bg-white p-2 shadow-xs sm:p-3">
-              <div className="flex min-w-max items-stretch gap-2">
+            <div className="border border-[#cfd7cc] bg-white p-2 shadow-xs sm:overflow-x-auto sm:p-3">
+              <div className="grid grid-cols-3 items-stretch gap-2 sm:flex sm:min-w-max">
                 <button
                   onClick={() => router.push("/create-ocr")}
                   className="hidden min-h-14 w-[170px] shrink-0 border border-[#214832] bg-[#fdfefe] px-3 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer sm:block"
@@ -794,23 +845,23 @@ export default function DashboardPage() {
                 </button>
                 <button
                   onClick={() => router.push("/shared")}
-                  className="min-h-14 w-[170px] shrink-0 border border-[#cfd7cc] bg-white px-3 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
+                  className="min-h-14 min-w-0 border border-[#cfd7cc] bg-white px-2 py-2 text-left transition hover:bg-[#fcfcfa] cursor-pointer sm:w-[170px] sm:shrink-0 sm:px-3 sm:py-3"
                 >
-                  <span className="text-xs font-black text-[#101612]">공유 답지 찾기</span>
+                  <span className="block truncate text-[11px] font-black text-[#101612] sm:text-xs">공유 답지 찾기</span>
                   <p className="mt-1 truncate text-[11px] font-semibold text-[#566158]">이름 검색 · 링크 · QR</p>
                 </button>
                 <button
                   onClick={() => router.push("/progress")}
-                  className="min-h-14 w-[170px] shrink-0 border border-[#cfd7cc] bg-white px-3 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
+                  className="min-h-14 min-w-0 border border-[#cfd7cc] bg-white px-2 py-2 text-left transition hover:bg-[#fcfcfa] cursor-pointer sm:w-[170px] sm:shrink-0 sm:px-3 sm:py-3"
                 >
-                  <span className="text-xs font-black text-[#101612]">문제집별 현황</span>
+                  <span className="block truncate text-[11px] font-black text-[#101612] sm:text-xs">문제집별 현황</span>
                   <p className="mt-1 truncate text-[11px] font-semibold text-[#566158]">진행 · 오답 · 완료 확인</p>
                 </button>
                 <button
                   onClick={() => router.push("/rooms")}
-                  className="min-h-14 w-[170px] shrink-0 border border-[#214832] bg-[#eef6e9] px-3 py-3 text-left transition hover:bg-[#dff3e2] cursor-pointer"
+                  className="min-h-14 min-w-0 border border-[#cfd7cc] bg-white px-2 py-2 text-left transition hover:bg-[#fcfcfa] cursor-pointer sm:w-[170px] sm:shrink-0 sm:px-3 sm:py-3"
                 >
-                  <span className="text-xs font-black text-[#214832]">스터디 방</span>
+                  <span className="block truncate text-[11px] font-black text-[#214832] sm:text-xs">스터디 방</span>
                   <p className="mt-1 truncate text-[11px] font-semibold text-[#526058]">친구 진행률 · 공통 문제</p>
                 </button>
               </div>
@@ -827,14 +878,7 @@ export default function DashboardPage() {
                 </p>
               </div>
 
-              <div className="grid gap-2 lg:grid-cols-[150px_260px_170px_150px]">
-                <button
-                  type="button"
-                  onClick={() => openGroupEditor()}
-                  className="h-12 border border-[#214832] bg-[#eef6e9] px-3 text-sm font-black text-[#214832] transition hover:bg-[#dff3e2] sm:h-9 sm:text-xs"
-                >
-                  그룹 만들기
-                </button>
+              <div className="grid gap-2 lg:grid-cols-[260px_170px_150px]">
                 <label className="block">
                   <span className="sr-only">문제 검색</span>
                   <input
@@ -895,15 +939,26 @@ export default function DashboardPage() {
 
         </div>
       </section>
+      {!groupEditor && !shareDialog && (
+        <button
+          type="button"
+          onClick={() => openGroupEditor()}
+          className="bidap-dashboard-fab flex h-16 w-16 items-center justify-center rounded-full border border-[#214832] bg-[#214832] text-3xl font-black leading-none text-white shadow-xl transition hover:bg-[#183625]"
+          aria-label="정답지 그룹 만들기"
+          title="그룹 만들기"
+        >
+          +
+        </button>
+      )}
       {groupEditor && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 px-3 py-0 sm:items-center sm:py-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-3 py-4 sm:py-6"
           role="dialog"
           aria-modal="true"
           onClick={closeGroupEditor}
         >
           <div
-            className="max-h-[92vh] w-full max-w-xl overflow-hidden border border-[#cfd7cc] bg-white shadow-xl"
+            className="grid max-h-[calc(100dvh-32px)] w-full max-w-xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border border-[#cfd7cc] bg-white shadow-xl sm:max-h-[92vh]"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3 border-b border-[#dfe4dc] p-4">
@@ -911,19 +966,21 @@ export default function DashboardPage() {
                 <p className="text-xs font-black text-[#214832]">
                   {groupEditor.mode === "edit" ? "정답지 그룹 수정" : "정답지 그룹 만들기"}
                 </p>
-                <h2 className="mt-1 text-lg font-black text-[#101612]">그룹 이름과 포함할 답지를 선택하세요</h2>
+                <h2 className="mt-1 text-xl font-black leading-8 text-[#101612] sm:text-lg sm:leading-7">
+                  그룹 이름과 포함할 답지를 선택하세요
+                </h2>
               </div>
               <button
                 type="button"
                 onClick={closeGroupEditor}
-                className="h-10 w-10 shrink-0 border border-[#cfd7cc] bg-white text-lg font-black"
+                className="h-12 w-12 shrink-0 border border-[#cfd7cc] bg-white text-lg font-black sm:h-10 sm:w-10"
                 aria-label="그룹 창 닫기"
               >
                 ×
               </button>
             </div>
 
-            <div className="max-h-[calc(92vh-156px)] overflow-y-auto p-4">
+            <div className="min-h-0 overflow-y-auto p-4">
               <label className="block">
                 <span className="text-xs font-black text-[#566158]">그룹 이름</span>
                 <input
@@ -1005,7 +1062,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 border-t border-[#dfe4dc] bg-white p-3">
+            <div className="grid grid-cols-2 gap-2 border-t border-[#dfe4dc] bg-white p-3 pb-[calc(12px+env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 onClick={closeGroupEditor}

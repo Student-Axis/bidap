@@ -262,28 +262,6 @@ export default function GradingPage() {
       })),
     [activeSheet, answerKindOverrides],
   );
-  const allowedMode = activeSheet ? getAllowedMode(activeSheet) : studyMode;
-  const gradingStats = useMemo(() => {
-    if (answersList.length === 0) {
-      return { correct: 0, incorrect: 0, total: 0, rate: 0, allCorrect: false };
-    }
-
-    let correct = 0;
-    answersList.forEach((item) => {
-      const uAns = (userAnswers[item.number] ?? "").trim();
-      const cAns = item.answer.trim();
-      if (uAns === cAns) correct++;
-    });
-
-    const incorrect = answersList.length - correct;
-    return {
-      correct,
-      incorrect,
-      total: answersList.length,
-      rate: Math.round((correct / answersList.length) * 100),
-      allCorrect: correct === answersList.length,
-    };
-  }, [answersList, userAnswers]);
 
   const workbookStats = useMemo(() => {
     let solved = 0;
@@ -314,11 +292,28 @@ export default function GradingPage() {
   const currentWorkbookSubmitted = currentWorkbookItem
     ? workbookSubmitted[currentWorkbookItem.number] ?? false
     : false;
+  const isWorkbookQuestionLocked = (questionNumber: number) => {
+    const target = answersList.find((item) => item.number === questionNumber);
+    const value = String(userAnswers[questionNumber] ?? "").trim();
+    if (!target || value === "") return false;
+
+    const submittedWrong = Boolean(workbookSubmitted[questionNumber]) && value !== target.answer.trim();
+    const recordedWrong = attemptHistory.some(
+      (attempt) =>
+        attempt.questionNumber === questionNumber &&
+        !attempt.isCorrect &&
+        attempt.selectedAnswer === value,
+    );
+
+    return submittedWrong || recordedWrong;
+  };
   const currentWorkbookCorrect =
     currentWorkbookItem &&
     currentWorkbookValue.trim() !== "" &&
     currentWorkbookValue.trim() === currentWorkbookItem.answer.trim();
-  const currentWorkbookLocked = Boolean(currentWorkbookSubmitted && !currentWorkbookCorrect);
+  const currentWorkbookLocked = currentWorkbookItem
+    ? isWorkbookQuestionLocked(currentWorkbookItem.number)
+    : false;
   const currentWorkbookWrongAttempts = useMemo(() => {
     if (!currentWorkbookItem) return [];
     return attemptHistory.filter((attempt) => attempt.questionNumber === currentWorkbookItem.number && !attempt.isCorrect);
@@ -374,12 +369,7 @@ export default function GradingPage() {
 
   const updateAnswer = (num: number, val: string) => {
     if (studyMode === "workbook") {
-      const target = answersList.find((item) => item.number === num);
-      const locked =
-        Boolean(workbookSubmitted[num]) &&
-        target !== undefined &&
-        String(userAnswers[num] ?? "").trim() !== target.answer.trim();
-      if (locked) {
+      if (isWorkbookQuestionLocked(num)) {
         return;
       }
     }
@@ -394,6 +384,7 @@ export default function GradingPage() {
 
   const updateWorkbookAnswerKind = (questionNumber: number, kind: "choice" | "short") => {
     if (!user || !activeSheet?.id) return;
+    if (isWorkbookQuestionLocked(questionNumber)) return;
 
     const nextOverrides = {
       ...answerKindOverrides,
@@ -417,6 +408,7 @@ export default function GradingPage() {
   const submitWorkbookAnswer = () => {
     if (!currentWorkbookItem || !user || !activeSheet?.id) return;
     if (currentWorkbookSubmitted) return;
+    if (currentWorkbookLocked) return;
     if (!currentWorkbookValue.trim()) {
       alert("답을 먼저 입력해 주세요.");
       return;
@@ -511,17 +503,7 @@ export default function GradingPage() {
         </div>
 
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-          <div className="flex border border-[#cfd7cc] bg-[#f8fafc] p-1">
-            <span className="flex h-10 w-full items-center justify-center bg-[#214832] px-3 text-xs font-bold text-white sm:h-auto sm:py-1.5">
-              {allowedMode === "workbook"
-                ? "문제집"
-                : allowedMode === "mock"
-                  ? "모의고사"
-                  : "시험지"}
-            </span>
-          </div>
-
-          {studyMode !== "workbook" && !isGraded ? (
+          {studyMode !== "workbook" && !isGraded && (
             <button
               onClick={() => {
                 setIsGraded(true);
@@ -531,38 +513,7 @@ export default function GradingPage() {
             >
               마킹 답안 채점 수행
             </button>
-          ) : studyMode !== "workbook" ? (
-            <>
-              <button
-                onClick={() => {
-                  setIsGraded(false);
-                  void syncProgress(userAnswers, false);
-                }}
-                className="h-11 bg-gray-800 px-3 text-xs font-bold text-white hover:bg-gray-700 cursor-pointer sm:h-auto sm:px-4 sm:py-2"
-              >
-                마킹 답안 이어서 수정
-              </button>
-              {gradingStats.incorrect > 0 && (
-                <button
-                  onClick={() => {
-                    const updated = { ...userAnswers };
-                    answersList.forEach((item) => {
-                      const isCorrect = (userAnswers[item.number] ?? "").trim() === item.answer.trim();
-                      if (!isCorrect) {
-                        updated[item.number] = "";
-                      }
-                    });
-                    setUserAnswers(updated);
-                    setIsGraded(false);
-                    void syncProgress(updated, false);
-                  }}
-                  className="col-span-2 h-11 border border-rose-500 bg-white px-3 text-xs font-bold text-rose-600 hover:bg-rose-50 cursor-pointer sm:col-span-auto sm:h-auto sm:px-4 sm:py-2"
-                >
-                  오답 마킹 지우고 다시 시도
-                </button>
-              )}
-            </>
-          ) : null}
+          )}
 
           <button
             onClick={() => router.push("/")}

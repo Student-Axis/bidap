@@ -87,18 +87,32 @@ textarea:focus-visible {
 
 .bidap-room-fab {
   position: fixed;
+  z-index: 70;
   right: max(16px, env(safe-area-inset-right));
-  bottom: calc(104px + env(safe-area-inset-bottom));
+  bottom: calc(112px + env(safe-area-inset-bottom));
+}
+
+.bidap-dashboard-fab {
+  position: fixed;
+  z-index: 70;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(112px + env(safe-area-inset-bottom));
 }
 
 .bidap-room-action-menu {
   position: fixed;
+  z-index: 70;
   right: max(16px, env(safe-area-inset-right));
-  bottom: calc(176px + env(safe-area-inset-bottom));
+  bottom: calc(188px + env(safe-area-inset-bottom));
 }
 
 @media (min-width: 640px) {
   .bidap-room-fab {
+    right: 24px;
+    bottom: 24px;
+  }
+
+  .bidap-dashboard-fab {
     right: 24px;
     bottom: 24px;
   }

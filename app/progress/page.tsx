@@ -38,18 +38,27 @@ function getStatus(sheet: UserSheet) {
     const selected = String(userAnswers[answer.number] ?? userAnswers[String(answer.number)] ?? "").trim();
     return selected !== "" && selected === answer.answer.trim();
   }).length;
+  const wrong = Math.max(0, answered - correct);
   const rate = total > 0 ? Math.round((answered / total) * 100) : 0;
+  const correctRate = answered > 0 ? Math.round((correct / answered) * 100) : 0;
+  const wrongRate = answered > 0 ? Math.round((wrong / answered) * 100) : 0;
+  const correctBarRate = total > 0 ? Math.round((correct / total) * 100) : 0;
+  const wrongBarRate = total > 0 ? Math.round((wrong / total) * 100) : 0;
+  const base = { answered, correct, wrong, total, rate, correctRate, wrongRate, correctBarRate, wrongBarRate };
 
-  if (total > 0 && answered >= total && correct < total) {
-    return { key: "wrong" as const, label: "오답 남음", answered, correct, total, rate };
+  if (total > 0 && answered >= total) {
+    return { key: "done" as const, label: "완료", ...base, rate: 100 };
   }
-  if (sheet.isGraded || (total > 0 && correct === total)) {
-    return { key: "done" as const, label: "완료", answered, correct, total, rate: 100 };
+  if (sheet.isGraded) {
+    return { key: "done" as const, label: "완료", ...base, rate: 100 };
+  }
+  if (wrong > 0) {
+    return { key: "wrong" as const, label: "오답 남음", ...base };
   }
   if (answered > 0) {
-    return { key: "active" as const, label: "진행중", answered, correct, total, rate };
+    return { key: "active" as const, label: "진행중", ...base };
   }
-  return { key: "new" as const, label: "대기", answered, correct, total, rate: 0 };
+  return { key: "new" as const, label: "대기", ...base, rate: 0 };
 }
 
 export default function ProgressPage() {
@@ -60,12 +69,18 @@ export default function ProgressPage() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
+  const [expandedSheetIds, setExpandedSheetIds] = useState<number[]>([]);
 
   const loadSheets = useCallback(async (currentUser: User) => {
     setLoading(true);
     try {
       const rows = await getUserSheets(currentUser.uid);
-      setSheets(rows as UserSheet[]);
+      const nextSheets = rows as UserSheet[];
+      setSheets(nextSheets);
+      setExpandedSheetIds((current) => {
+        const ids = new Set(nextSheets.map((sheet) => sheet.id).filter((id): id is number => id !== undefined));
+        return current.filter((id) => ids.has(id));
+      });
     } catch (error) {
       console.error(error);
       alert(error instanceof Error ? error.message : "현황을 불러오지 못했습니다.");
@@ -115,6 +130,13 @@ export default function ProgressPage() {
       );
     });
   }, [purposeFilter, query, sheets, statusFilter]);
+
+  const toggleSheetDetail = (sheetId: number | undefined) => {
+    if (sheetId === undefined) return;
+    setExpandedSheetIds((current) =>
+      current.includes(sheetId) ? current.filter((id) => id !== sheetId) : [...current, sheetId],
+    );
+  };
 
   if (loading) {
     return (
@@ -196,12 +218,11 @@ export default function ProgressPage() {
           ) : (
             filteredSheets.map((sheet) => {
               const status = getStatus(sheet);
+              const isExpanded = sheet.id !== undefined && expandedSheetIds.includes(sheet.id);
               return (
-                <button
+                <article
                   key={sheet.id ?? sheet.title}
-                  type="button"
-                  onClick={() => sheet.id && router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
-                  className="border border-[#cfd7cc] bg-white p-3 text-left shadow-xs hover:border-[#214832] hover:bg-[#fbfcfa] sm:p-4"
+                  className="border border-[#cfd7cc] bg-white p-3 text-left shadow-xs sm:p-4"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -211,22 +232,48 @@ export default function ProgressPage() {
                           {getPurposeLabel(sheet.purpose)}
                         </span>
                       </div>
-                      <p className="mt-1 truncate text-xs font-semibold text-[#667067]">
-                        {sheet.pageLabel || "과목 미입력"} · {status.answered}/{status.total}문항 · 정답 {status.correct}
-                      </p>
+                      <p className="mt-1 truncate text-xs font-semibold text-[#667067]">상세 현황은 자세히에서 확인</p>
                     </div>
                     <span className="shrink-0 border border-[#214832] bg-[#eef6e9] px-2 py-1 text-[11px] font-black text-[#214832]">
                       {status.label}
                     </span>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-[minmax(0,1fr)_40px] items-center gap-2">
-                    <div className="h-2 overflow-hidden bg-[#e5e9e2]">
-                      <div className="h-full bg-[#214832]" style={{ width: `${status.rate}%` }} />
-                    </div>
-                    <p className="text-right text-[11px] font-black text-[#667067]">{status.rate}%</p>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleSheetDetail(sheet.id)}
+                      className="h-11 border border-[#214832] bg-white px-3 text-xs font-black text-[#214832] hover:bg-[#eef6e9]"
+                    >
+                      {isExpanded ? "접기" : "자세히"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sheet.id && router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
+                      className="h-11 border border-[#214832] bg-[#214832] px-3 text-xs font-black text-white"
+                    >
+                      열기
+                    </button>
                   </div>
-                </button>
+
+                  {isExpanded && (
+                    <div className="mt-3 border-t border-[#edf0ec] pt-3">
+                      <p className="truncate text-xs font-semibold text-[#667067]">
+                        {sheet.pageLabel || "과목 미입력"} · {status.answered}/{status.total}문항 · 정답 {status.correct} · 오답 {status.wrong}
+                      </p>
+                      <div className="mt-3 grid grid-cols-[minmax(0,1fr)_90px] items-center gap-2">
+                        <div className="flex h-2 overflow-hidden bg-[#e5e9e2]">
+                          <div className="h-full bg-[#214832]" style={{ width: `${status.correctBarRate}%` }} />
+                          <div className="h-full bg-[#c24132]" style={{ width: `${status.wrongBarRate}%` }} />
+                        </div>
+                        <div className="text-right leading-none">
+                          <p className="text-[11px] font-black text-[#214832]">정답률 {status.correctRate}%</p>
+                          <p className="mt-1 text-[11px] font-black text-[#c24132]">오답률 {status.wrongRate}%</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </article>
               );
             })
           )}

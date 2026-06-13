@@ -417,50 +417,51 @@ export default function OmrLayout({
          ──────────────────────────────────────────────────────── */}
       <div className="flex md:hidden flex-col w-full gap-3 pb-20 select-none">
         
-        {/* 인적 입력 영역 롤업 */}
-        <div className="bg-white border-2 border-slate-700 p-3 space-y-3 shadow-xs">
-          <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
-            <div>
-              <label className="text-[10px] font-bold text-gray-500 block mb-0.5">시험지 이름(성명)</label>
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="시험명 입력"
-                className="h-11 w-full border border-gray-300 bg-slate-50 px-3 text-base font-bold focus:bg-white focus:outline-hidden min-[380px]:text-sm"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] font-bold text-gray-500 block mb-0.5">선택 과목 <span className="text-red-600">*</span></label>
-              <input
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                placeholder="과목 기입 필수"
-                className="h-11 w-full border border-gray-300 bg-slate-50 px-3 text-base font-bold focus:bg-white focus:outline-hidden min-[380px]:text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] text-gray-500 font-bold">마킹 완료도:</span>
-              <span className="text-xs font-black text-slate-800">{answeredCount} / {answersList.length}</span>
-            </div>
-            {mode === "create" && setQuestionCount && questionCount !== undefined && (
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] text-gray-500 font-bold">총 문제수:</span>
+        {mode === "create" && (
+          <div className="bg-white border-2 border-slate-700 p-3 space-y-3 shadow-xs">
+            <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2">
+              <div>
+                <label className="text-[10px] font-bold text-gray-500 block mb-0.5">시험지 이름(성명)</label>
                 <input
-                  type="number"
-                  value={questionCountValue}
-                  onChange={(e) => handleQuestionCountInput(e.target.value)}
-                  onBlur={restoreQuestionCountDraft}
-                  className="h-10 w-16 border border-gray-300 bg-slate-50 text-center text-base font-bold"
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="시험명 입력"
+                  className="h-11 w-full border border-gray-300 bg-slate-50 px-3 text-base font-bold focus:bg-white focus:outline-hidden min-[380px]:text-sm"
                 />
               </div>
-            )}
+              <div>
+                <label className="text-[10px] font-bold text-gray-500 block mb-0.5">선택 과목 <span className="text-red-600">*</span></label>
+                <input
+                  type="text"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="과목 기입 필수"
+                  className="h-11 w-full border border-gray-300 bg-slate-50 px-3 text-base font-bold focus:bg-white focus:outline-hidden min-[380px]:text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-gray-500 font-bold">마킹 완료도:</span>
+                <span className="text-xs font-black text-slate-800">{answeredCount} / {answersList.length}</span>
+              </div>
+              {setQuestionCount && questionCount !== undefined && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-gray-500 font-bold">총 문제수:</span>
+                  <input
+                    type="number"
+                    value={questionCountValue}
+                    onChange={(e) => handleQuestionCountInput(e.target.value)}
+                    onBlur={restoreQuestionCountDraft}
+                    className="h-10 w-16 border border-gray-300 bg-slate-50 text-center text-base font-bold"
+                  />
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* 현재 집중 문항 마킹 카드 */}
         {answersList.length > 0 && (

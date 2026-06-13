@@ -53,18 +53,18 @@ export default function MobileAppNav() {
 
       {scanMenuOpen && (
         <div
-          className="fixed inset-0 z-[60] bg-black/25 sm:hidden"
+          className="fixed inset-0 z-[90] bg-black/25 sm:hidden"
           role="presentation"
           onClick={() => setScanMenuOpen(false)}
         >
           <div
-            className="absolute inset-x-3 bottom-[calc(96px+env(safe-area-inset-bottom))] mx-auto grid max-w-md gap-2 border border-[#214832] bg-white p-2 shadow-xl"
+            className="absolute inset-x-3 bottom-[calc(96px+env(safe-area-inset-bottom))] mx-auto grid max-w-md gap-2 rounded-2xl border border-[#cfd7cc] bg-white p-3 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
             <button
               type="button"
               onClick={() => move("/create-ocr")}
-              className="min-h-14 border border-[#214832] bg-[#214832] px-4 text-left text-sm font-black text-white"
+              className="min-h-14 rounded-xl border border-[#214832] bg-[#214832] px-4 text-left text-sm font-black text-white"
             >
               OCR 촬영 스캔
               <span className="mt-1 block text-xs font-bold text-white/80">사진에서 정답 번호를 추출합니다.</span>
@@ -72,7 +72,7 @@ export default function MobileAppNav() {
             <button
               type="button"
               onClick={() => move("/create-manual")}
-              className="min-h-14 border border-[#214832] bg-white px-4 text-left text-sm font-black text-[#214832]"
+              className="min-h-14 rounded-xl border border-[#214832] bg-white px-4 text-left text-sm font-black text-[#214832]"
             >
               수동 OMR 기입
               <span className="mt-1 block text-xs font-bold text-[#667067]">문제집/모의고사/시험지를 직접 만듭니다.</span>
@@ -114,10 +114,10 @@ export default function MobileAppNav() {
             aria-current={scanActive ? "page" : undefined}
           >
             <span
-              className={`flex h-11 w-11 items-center justify-center rounded-full border text-2xl font-black leading-none shadow-md ${
+              className={`flex h-12 w-12 items-center justify-center rounded-full border-2 text-2xl font-black leading-none shadow-lg ${
                 scanActive || scanMenuOpen
-                  ? "border-[#214832] bg-[#214832] text-white"
-                  : "border-[#214832] bg-[#eef6e9] text-[#214832]"
+                  ? "border-[#214832] bg-[#e9f8e5] text-[#214832]"
+                  : "border-[#b8d9b2] bg-[#f3fbef] text-[#214832]"
               }`}
             >
               +

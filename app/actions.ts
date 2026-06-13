@@ -1183,7 +1183,8 @@ async function assertSheetAccessible(sql: ReturnType<typeof getDb>, userId: stri
       warnings,
       purpose,
       mock_subject,
-      default_score_points
+      default_score_points,
+      s.user_id as "userId"
     FROM answer_sheets s
     WHERE s.id = ${sheetId}
       AND (
@@ -1313,7 +1314,59 @@ export async function createWrongOnlyAnswerSheet(userId: string, sheetId: number
     RETURNING id, title, page_label as "pageLabel", answers, purpose, created_at as "createdAt"
   `;
 
-  return result[0];
+  const wrongOnlySheetId = Number(result[0].id);
+  let groupId: number | null = null;
+
+  if (String(sheet.userId ?? "") === userId) {
+    const existingGroups = await sql`
+      SELECT
+        g.id,
+        COALESCE(MAX(items.sort_order), -1)::int + 1 as "nextSortOrder"
+      FROM answer_sheet_groups g
+      JOIN answer_sheet_group_items source_item
+        ON source_item.group_id = g.id AND source_item.sheet_id = ${sheetId}
+      LEFT JOIN answer_sheet_group_items items
+        ON items.group_id = g.id
+      WHERE g.user_id = ${userId}
+      GROUP BY g.id
+      ORDER BY g.id DESC
+      LIMIT 1
+    `;
+
+    if (existingGroups.length > 0) {
+      groupId = Number(existingGroups[0].id);
+      await sql`
+        INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
+        VALUES (${groupId}, ${wrongOnlySheetId}, ${Number(existingGroups[0].nextSortOrder ?? 1)})
+        ON CONFLICT (group_id, sheet_id) DO UPDATE
+        SET sort_order = EXCLUDED.sort_order
+      `;
+    } else {
+      const groupName = normalizeGroupName(`${sourceTitle} 오답 모음`.slice(0, 60));
+      const groupRows = await sql`
+        INSERT INTO answer_sheet_groups (name, user_id)
+        VALUES (${groupName}, ${userId})
+        RETURNING id
+      `;
+      groupId = Number(groupRows[0].id);
+
+      await sql`
+        INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
+        VALUES (${groupId}, ${Number(sheet.id)}, 0)
+        ON CONFLICT (group_id, sheet_id) DO UPDATE
+        SET sort_order = EXCLUDED.sort_order
+      `;
+
+      await sql`
+        INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
+        VALUES (${groupId}, ${wrongOnlySheetId}, 1)
+        ON CONFLICT (group_id, sheet_id) DO UPDATE
+        SET sort_order = EXCLUDED.sort_order
+      `;
+    }
+  }
+
+  return { ...result[0], groupId };
 }
 
 export async function recordAnswerAttempt(data: {
@@ -2076,6 +2129,85 @@ export async function removeAdminEmail(adminEmail: string | null, targetEmail: s
   await sql`
     DELETE FROM admins
     WHERE LOWER(email) = LOWER(${cleanEmail})
+  `;
+
+  return { success: true };
+}
+
+export async function getAdminUsers(adminEmail: string | null, query = "") {
+  await assertAdminEmail(adminEmail);
+  const sql = getDb();
+  const cleanQuery = query.trim();
+  const keyword = `%${cleanQuery}%`;
+
+  const rows = await sql`
+    SELECT
+      u.id,
+      u.email,
+      u.nickname,
+      u.created_at as "createdAt",
+      EXISTS (
+        SELECT 1
+        FROM admins a
+        WHERE u.email IS NOT NULL
+          AND LOWER(a.email) = LOWER(u.email)
+      ) as "isAdmin",
+      (SELECT COUNT(*)::int FROM answer_sheets s WHERE s.user_id = u.id) as "sheetCount",
+      (SELECT COUNT(*)::int FROM answer_sheet_groups g WHERE g.user_id = u.id) as "groupCount",
+      (SELECT COUNT(*)::int FROM user_progress p WHERE p.user_id = u.id) as "progressCount",
+      (SELECT COUNT(*)::int FROM answer_attempts a WHERE a.user_id = u.id) as "attemptCount",
+      (SELECT COUNT(*)::int FROM room_members rm WHERE rm.user_id = u.id) as "roomCount"
+    FROM users u
+    WHERE ${cleanQuery} = ''
+      OR u.email ILIKE ${keyword}
+      OR u.nickname ILIKE ${keyword}
+      OR u.id ILIKE ${keyword}
+    ORDER BY u.created_at DESC NULLS LAST, u.id DESC
+    LIMIT 100
+  `;
+
+  return rows;
+}
+
+export async function deleteUserByAdmin(adminEmail: string | null, targetUserId: string) {
+  await assertAdminEmail(adminEmail);
+  const sql = getDb();
+  const cleanUserId = targetUserId.trim();
+
+  if (!cleanUserId) {
+    throw new Error("삭제할 유저 ID가 없습니다.");
+  }
+
+  const users = await sql`
+    SELECT
+      u.id,
+      u.email,
+      EXISTS (
+        SELECT 1
+        FROM admins a
+        WHERE u.email IS NOT NULL
+          AND LOWER(a.email) = LOWER(u.email)
+      ) as "isAdmin"
+    FROM users u
+    WHERE u.id = ${cleanUserId}
+    LIMIT 1
+  `;
+
+  if (users.length === 0) {
+    throw new Error("삭제할 유저를 찾지 못했습니다.");
+  }
+
+  const targetEmail = users[0].email ? String(users[0].email).toLowerCase() : "";
+  if (targetEmail && adminEmail?.trim().toLowerCase() === targetEmail) {
+    throw new Error("현재 로그인한 관리자 본인은 삭제할 수 없습니다.");
+  }
+  if (users[0].isAdmin) {
+    throw new Error("관리자 계정은 먼저 관리자 이메일 목록에서 제거한 뒤 삭제해 주세요.");
+  }
+
+  await sql`
+    DELETE FROM users
+    WHERE id = ${cleanUserId}
   `;
 
   return { success: true };

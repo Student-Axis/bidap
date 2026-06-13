@@ -36,6 +36,7 @@ export default function SharedGroupDetailPage() {
   const [group, setGroup] = useState<SharedGroup | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [expandedSheetIds, setExpandedSheetIds] = useState<number[]>([]);
   const shareUrl = useMemo(
     () => (typeof window === "undefined" ? "" : `${window.location.origin}/shared/group/${token}`),
     [token],
@@ -55,6 +56,7 @@ export default function SharedGroupDetailPage() {
       try {
         const data = await getSharedSheetGroupByToken(token);
         setGroup(data as SharedGroup | null);
+        setExpandedSheetIds([]);
       } catch (error) {
         console.error(error);
       } finally {
@@ -80,6 +82,12 @@ export default function SharedGroupDetailPage() {
       alert(error instanceof Error ? error.message : "공유 그룹을 가져오지 못했습니다.");
       setSaving(false);
     }
+  };
+
+  const toggleSheetDetail = (sheetId: number) => {
+    setExpandedSheetIds((current) =>
+      current.includes(sheetId) ? current.filter((id) => id !== sheetId) : [...current, sheetId],
+    );
   };
 
   if (loading) {
@@ -128,26 +136,45 @@ export default function SharedGroupDetailPage() {
           </div>
 
           <div className="mt-3 grid gap-3 md:grid-cols-2">
-            {group.sheets.map((sheet) => (
-              <article key={sheet.id} className="border border-[#dfe4dc] bg-[#fbfcfa] p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="truncate text-sm font-black text-[#101612]">{sheet.title}</h2>
-                    <p className="mt-1 text-xs font-semibold text-[#667067]">
-                      {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-3 grid grid-cols-5 gap-1 sm:grid-cols-6">
-                  {sheet.answers.slice(0, 30).map((item) => (
-                    <div key={item.number} className="min-h-12 border border-[#dfe4dc] bg-white p-1.5 text-center">
-                      <p className="text-[10px] font-black text-[#667067]">{item.number}</p>
-                      <p className="font-mono text-xs font-black text-[#101612]">{item.answer}</p>
+            {group.sheets.map((sheet) => {
+              const isExpanded = expandedSheetIds.includes(sheet.id);
+              return (
+                <article key={sheet.id} className="border border-[#dfe4dc] bg-[#fbfcfa] p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="truncate text-sm font-black text-[#101612]">{sheet.title}</h2>
+                      <p className="mt-1 text-xs font-semibold text-[#667067]">
+                        {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
+                      </p>
                     </div>
-                  ))}
-                </div>
-              </article>
-            ))}
+                  </div>
+
+                  <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs font-bold text-[#667067]">답안 상세는 자세히에서 확인</p>
+                    <button
+                      type="button"
+                      onClick={() => toggleSheetDetail(sheet.id)}
+                      className="h-11 w-full border border-[#214832] bg-white px-3 text-sm font-black text-[#214832] hover:bg-[#eef6e9] sm:h-9 sm:w-auto sm:text-xs"
+                    >
+                      {isExpanded ? "접기" : "자세히 보기"}
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="mt-3 border-t border-[#dfe4dc] pt-3">
+                      <div className="grid grid-cols-5 gap-1 sm:grid-cols-6">
+                        {sheet.answers.map((item) => (
+                          <div key={item.number} className="min-h-12 border border-[#dfe4dc] bg-white p-1.5 text-center">
+                            <p className="text-[10px] font-black text-[#667067]">{item.number}</p>
+                            <p className="font-mono text-xs font-black text-[#101612]">{item.answer}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
           </div>
         </div>
 
