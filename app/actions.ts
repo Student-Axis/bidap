@@ -222,7 +222,6 @@ async function assertAdminEmail(email: string | null | undefined) {
   }
 }
 
-// 0. 3개 분할 테이블 자동 생성 및 외래키(Cascading) 규칙 적용
 async function setupTables() {
   const sql = getDb();
 
@@ -233,10 +232,9 @@ async function setupTables() {
     );
   `;
 
-  // 1. users 테이블 (프로필 전용)
   await sql`
     CREATE TABLE IF NOT EXISTS users (
-      id VARCHAR(128) PRIMARY KEY, -- Firebase UID
+      id VARCHAR(128) PRIMARY KEY,
       email VARCHAR(255),
       nickname VARCHAR(40),
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -248,7 +246,6 @@ async function setupTables() {
     ADD COLUMN IF NOT EXISTS nickname VARCHAR(40);
   `;
 
-  // 2. answer_sheets 테이블 (정답지 원본 보관)
   await sql`
     CREATE TABLE IF NOT EXISTS answer_sheets (
       id SERIAL PRIMARY KEY,
@@ -272,13 +269,12 @@ async function setupTables() {
     );
   `;
 
-  // 3. user_progress 테이블 (진척도 전용 분리 테이블)
   await sql`
     CREATE TABLE IF NOT EXISTS user_progress (
-      id VARCHAR(255) PRIMARY KEY, -- "user_id_sheet_id" 합성 고유 키
+      id VARCHAR(255) PRIMARY KEY,
       user_id VARCHAR(128) NOT NULL,
       sheet_id INTEGER NOT NULL,
-      user_answers JSONB NOT NULL, -- { "1": "3", "2": "5" } 형태의 유저 답안 마킹 정보
+      user_answers JSONB NOT NULL,
       score_points JSONB,
       is_graded BOOLEAN DEFAULT FALSE,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -624,7 +620,6 @@ async function ensureTables() {
   return ensureTablesPromise;
 }
 
-// 1. 유저 로그인 시 데이터베이스 프로필 가입/갱신 동기화
 export async function syncUserSession(userId: string, email: string | null) {
   await ensureTables();
   const sql = getDb();
@@ -697,7 +692,6 @@ export async function extractAnswersWithVision(data: {
   return buildScanResultFromAiJson(content);
 }
 
-// 2. 새로운 정답지 등록
 export async function saveAnswerSheet(data: {
   title: string;
   pageLabel: string;
@@ -713,7 +707,6 @@ export async function saveAnswerSheet(data: {
   await ensureTables();
   const sql = getDb();
 
-  // 방어 코드: users에 유저가 없을 경우 가입 선행
   await sql`
     INSERT INTO users (id, email)
     VALUES (${data.userId}, null)
@@ -740,7 +733,6 @@ export async function saveAnswerSheet(data: {
   return result[0];
 }
 
-// 3. 소유한 정답지 리스트 수집
 export async function getUserSheets(userId: string) {
   await ensureTables();
   const sql = getDb();
@@ -1010,7 +1002,6 @@ export async function getAccessibleSheet(userId: string, sheetId: number) {
   return rows[0] ?? null;
 }
 
-// 4. 정답지 완전 삭제 (Cascade 관계 설정으로 user_progress의 종속 행들도 자동 파괴됩니다)
 export async function deleteAnswerSheet(sheetId: number, userId: string) {
   await ensureTables();
   const sql = getDb();
@@ -1044,7 +1035,6 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
   return { success: true };
 }
 
-// 5. 기존 정답지 수정
 export async function updateAnswerSheet(
   sheetId: number,
   data: {
@@ -1091,7 +1081,6 @@ export async function updateAnswerSheet(
   return result[0];
 }
 
-// 6. 마킹 진행 상황 세이브 (user_progress 전용 테이블 업서트)
 export async function saveUserProgress(
   userId: string,
   sheetId: number,
@@ -1103,7 +1092,6 @@ export async function saveUserProgress(
   const sql = getDb();
   const progressId = `${userId}_${sheetId}`;
 
-  // 방어 코드: users에 유저가 없을 경우 가입 선행
   await sql`
     INSERT INTO users (id, email)
     VALUES (${userId}, null)
@@ -1132,7 +1120,6 @@ export async function saveUserProgress(
   return { success: true };
 }
 
-// 7. 마킹 진행 상황 로드 (user_progress 전용 테이블 조회)
 export async function getUserProgress(userId: string, sheetId: number) {
   await ensureTables();
   const sql = getDb();
@@ -1366,7 +1353,16 @@ export async function createWrongOnlyAnswerSheet(userId: string, sheetId: number
     }
   }
 
-  return { ...result[0], groupId };
+  const row = result[0];
+  return {
+    id: Number(row.id),
+    title: String(row.title),
+    pageLabel: String(row.pageLabel),
+    answers: row.answers as StoredAnswer[],
+    purpose: String(row.purpose) as SheetPurpose,
+    createdAt: row.createdAt as string,
+    groupId,
+  };
 }
 
 export async function recordAnswerAttempt(data: {
@@ -2709,7 +2705,7 @@ export async function getRoomExamSession(sessionId: number, userId: string, touc
       ocrText: session.ocrText,
       purpose: session.purpose,
       mockSubject: session.mockSubject,
-      defaultScorePoints: session.defaultScorePoints,
+      default_score_points: session.defaultScorePoints,
     },
     myProgress: {
       userAnswers: (myParticipant?.userAnswers ?? {}) as Record<string, string>,
@@ -2890,7 +2886,7 @@ export async function addRoomSheet(roomId: number, sheetId: number, userId: stri
   `;
 
   if (ownedSheets.length === 0) {
-    throw new Error("내 정답지만 방 공통 문제로 추가할 수 있습니다.");
+    throw new Error("내 정답지가 아니라면 방 공통 문제로 추가할 수 없습니다.");
   }
 
   await sql`
