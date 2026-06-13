@@ -1,0 +1,164 @@
+"use client";
+
+import { useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+
+type NavItem = {
+  label: string;
+  href: string;
+  mark: string;
+};
+
+const PRIMARY_ITEMS: NavItem[] = [
+  { label: "홈", href: "/", mark: "⌂" },
+  { label: "현황", href: "/progress", mark: "▦" },
+  { label: "방", href: "/rooms", mark: "□" },
+];
+
+function shouldHideNav(pathname: string) {
+  return (
+    pathname === "/login" ||
+    pathname.startsWith("/grading/") ||
+    pathname.includes("/exam/") ||
+    pathname.startsWith("/shared/") ||
+    pathname.startsWith("/edit/")
+  );
+}
+
+function isActive(pathname: string, href: string) {
+  if (href === "/") return pathname === "/";
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+export default function MobileAppNav() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [scanMenuOpen, setScanMenuOpen] = useState(false);
+  const hidden = shouldHideNav(pathname);
+
+  if (hidden) {
+    return null;
+  }
+
+  const move = (href: string) => {
+    setScanMenuOpen(false);
+    router.push(href);
+  };
+
+  const scanActive = pathname === "/create-ocr" || pathname === "/create-manual";
+
+  return (
+    <>
+      <div aria-hidden="true" className="h-[calc(84px+env(safe-area-inset-bottom))] sm:hidden" />
+
+      {scanMenuOpen && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/25 sm:hidden"
+          role="presentation"
+          onClick={() => setScanMenuOpen(false)}
+        >
+          <div
+            className="absolute inset-x-3 bottom-[calc(96px+env(safe-area-inset-bottom))] mx-auto grid max-w-md gap-2 border border-[#214832] bg-white p-2 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => move("/create-ocr")}
+              className="min-h-14 border border-[#214832] bg-[#214832] px-4 text-left text-sm font-black text-white"
+            >
+              OCR 촬영 스캔
+              <span className="mt-1 block text-xs font-bold text-white/80">사진에서 정답 번호를 추출합니다.</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => move("/create-manual")}
+              className="min-h-14 border border-[#214832] bg-white px-4 text-left text-sm font-black text-[#214832]"
+            >
+              수동 OMR 기입
+              <span className="mt-1 block text-xs font-bold text-[#667067]">문제집/모의고사/시험지를 직접 만듭니다.</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <nav
+        className="fixed inset-x-0 bottom-0 z-50 border-t border-[#cfd7cc] bg-white/96 px-2 pb-[calc(8px+env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_24px_rgba(23,32,27,0.10)] backdrop-blur sm:hidden"
+        aria-label="모바일 하단 내비게이션"
+      >
+        <div className="mx-auto grid max-w-md grid-cols-5 gap-1">
+          {PRIMARY_ITEMS.slice(0, 2).map((item) => {
+            const active = isActive(pathname, item.href);
+            return (
+              <button
+                key={item.href}
+                type="button"
+                onClick={() => move(item.href)}
+                className={`flex min-h-14 flex-col items-center justify-center border px-1 text-center ${
+                  active
+                    ? "border-[#214832] bg-[#214832] text-white"
+                    : "border-transparent bg-[#fffffe] text-[#566158]"
+                }`}
+                aria-current={active ? "page" : undefined}
+              >
+                <span className="text-lg font-black leading-none">{item.mark}</span>
+                <span className="mt-1 text-[11px] font-black leading-none">{item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setScanMenuOpen((open) => !open)}
+            className="flex min-h-14 flex-col items-center justify-center border border-transparent bg-transparent px-1 text-center text-[#214832]"
+            aria-label="스캔 메뉴 열기"
+            aria-expanded={scanMenuOpen}
+            aria-current={scanActive ? "page" : undefined}
+          >
+            <span
+              className={`flex h-11 w-11 items-center justify-center rounded-full border text-2xl font-black leading-none shadow-md ${
+                scanActive || scanMenuOpen
+                  ? "border-[#214832] bg-[#214832] text-white"
+                  : "border-[#214832] bg-[#eef6e9] text-[#214832]"
+              }`}
+            >
+              +
+            </span>
+            <span className="mt-1 text-[11px] font-black leading-none">스캔</span>
+          </button>
+          {PRIMARY_ITEMS.slice(2).map((item) => {
+            const active = isActive(pathname, item.href);
+            return (
+              <button
+                key={item.href}
+                type="button"
+                onClick={() => move(item.href)}
+                className={`flex min-h-14 flex-col items-center justify-center border px-1 text-center ${
+                  active
+                    ? "border-[#214832] bg-[#214832] text-white"
+                    : "border-transparent bg-[#fffffe] text-[#566158]"
+                }`}
+                aria-current={active ? "page" : undefined}
+              >
+                <span className="text-lg font-black leading-none">{item.mark}</span>
+                <span className="mt-1 text-[11px] font-black leading-none">{item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => move("/menu")}
+            className={`flex min-h-14 flex-col items-center justify-center border px-1 text-center ${
+              isActive(pathname, "/menu")
+                ? "border-[#214832] bg-[#214832] text-white"
+                : "border-transparent bg-[#fffffe] text-[#566158]"
+            }`}
+            aria-current={isActive(pathname, "/menu") ? "page" : undefined}
+            aria-label="메뉴 페이지로 이동"
+          >
+            <span className="text-lg font-black leading-none">☰</span>
+            <span className="mt-1 text-[11px] font-black leading-none">메뉴</span>
+          </button>
+        </div>
+      </nav>
+    </>
+  );
+}

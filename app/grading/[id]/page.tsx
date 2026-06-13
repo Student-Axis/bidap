@@ -4,7 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { getAccessibleSheet, saveUserProgress, getUserProgress } from "@/app/actions";
+import {
+  getAccessibleSheet,
+  saveUserProgress,
+  getUserProgress,
+  recordAnswerAttempt,
+  getAnswerAttemptHistory,
+  createWrongOnlyAnswerSheet,
+} from "@/app/actions";
 import OmrLayout from "@/components/OmrLayout";
 
 type ExtractedAnswer = {
@@ -30,6 +37,15 @@ type ScanResult = {
   purpose?: StudyMode;
   mockSubject?: MockSubject;
   defaultScorePoints?: Record<number, number> | null;
+};
+
+type AnswerAttempt = {
+  id: number;
+  questionNumber: number;
+  selectedAnswer: string;
+  isCorrect: boolean;
+  mode: string;
+  createdAt: string;
 };
 
 // 피로도가 가장 낮은 모노크롬 차콜 블랙 테마로 고정
@@ -122,8 +138,10 @@ export default function GradingPage() {
   const [workbookIndex, setWorkbookIndex] = useState(0);
   const [omrMobileIndex, setOmrMobileIndex] = useState(0);
   const [workbookSubmitted, setWorkbookSubmitted] = useState<Record<string | number, boolean>>({});
+  const [attemptHistory, setAttemptHistory] = useState<AnswerAttempt[]>([]);
   const [answerKindOverrides, setAnswerKindOverrides] = useState<Record<number, "choice" | "short">>({});
   const [scorePoints, setScorePoints] = useState<Record<number, number>>({});
+  const [creatingWrongOnlySheet, setCreatingWrongOnlySheet] = useState(false);
 
   // OMR 기재용 메타 정보
   const [examineeTitle, setExamineeTitle] = useState("");
@@ -173,6 +191,8 @@ export default function GradingPage() {
           : buildScorePoints(target.answers as ExtractedAnswer[], detectedPreset);
 
       const progress = await getUserProgress(uid, sheetId);
+      const attempts = await getAnswerAttemptHistory(uid, sheetId);
+      setAttemptHistory(attempts as AnswerAttempt[]);
       if (progress) {
         const nextScorePoints = progress.scorePoints ?? defaultScorePoints;
         const hasAnyAnswer = Object.values(progress.userAnswers ?? {}).some((value) => String(value ?? "").trim() !== "");
@@ -298,6 +318,37 @@ export default function GradingPage() {
     currentWorkbookItem &&
     currentWorkbookValue.trim() !== "" &&
     currentWorkbookValue.trim() === currentWorkbookItem.answer.trim();
+  const currentWorkbookLocked = Boolean(currentWorkbookSubmitted && !currentWorkbookCorrect);
+  const currentWorkbookWrongAttempts = useMemo(() => {
+    if (!currentWorkbookItem) return [];
+    return attemptHistory.filter((attempt) => attempt.questionNumber === currentWorkbookItem.number && !attempt.isCorrect);
+  }, [attemptHistory, currentWorkbookItem]);
+  const recentWrongAttempts = useMemo(
+    () => attemptHistory.filter((attempt) => !attempt.isCorrect).slice(0, 8),
+    [attemptHistory],
+  );
+  const wrongOnlyCount = useMemo(() => {
+    const numbers = new Set<number>();
+
+    answersList.forEach((item) => {
+      const value = (userAnswers[item.number] ?? "").trim();
+      if (value && value !== item.answer.trim()) {
+        numbers.add(item.number);
+      }
+    });
+
+    attemptHistory.forEach((attempt) => {
+      if (attempt.isCorrect) return;
+      const answer = answersList.find((item) => item.number === attempt.questionNumber);
+      if (!answer) return;
+      const currentValue = (userAnswers[attempt.questionNumber] ?? "").trim();
+      if (currentValue !== answer.answer.trim()) {
+        numbers.add(attempt.questionNumber);
+      }
+    });
+
+    return numbers.size;
+  }, [answersList, attemptHistory, userAnswers]);
 
   const moveToWorkbookIndex = (nextIndexOrUpdater: number | ((previous: number) => number)) => {
     setWorkbookIndex((previous) => {
@@ -322,6 +373,17 @@ export default function GradingPage() {
   };
 
   const updateAnswer = (num: number, val: string) => {
+    if (studyMode === "workbook") {
+      const target = answersList.find((item) => item.number === num);
+      const locked =
+        Boolean(workbookSubmitted[num]) &&
+        target !== undefined &&
+        String(userAnswers[num] ?? "").trim() !== target.answer.trim();
+      if (locked) {
+        return;
+      }
+    }
+
     const next = { ...userAnswers, [num]: val };
     setUserAnswers(next);
     if (studyMode === "workbook") {
@@ -353,7 +415,8 @@ export default function GradingPage() {
   };
 
   const submitWorkbookAnswer = () => {
-    if (!currentWorkbookItem) return;
+    if (!currentWorkbookItem || !user || !activeSheet?.id) return;
+    if (currentWorkbookSubmitted) return;
     if (!currentWorkbookValue.trim()) {
       alert("답을 먼저 입력해 주세요.");
       return;
@@ -372,11 +435,37 @@ export default function GradingPage() {
         : value !== "" && value === item.answer.trim();
     });
     void syncProgress(userAnswers, willComplete);
+    void recordAnswerAttempt({
+      userId: user.uid,
+      sheetId: activeSheet.id,
+      questionNumber: currentWorkbookItem.number,
+      selectedAnswer: currentWorkbookValue.trim(),
+      mode: "workbook",
+    })
+      .then((attempt) => {
+        setAttemptHistory((prev) => [attempt as AnswerAttempt, ...prev].slice(0, 300));
+      })
+      .catch((error) => {
+        console.error(error);
+      });
 
     if (isCorrectNow && workbookIndex < answersList.length - 1) {
       window.setTimeout(() => {
         moveToWorkbookIndex((prev) => prev + 1);
       }, 1000);
+    }
+  };
+
+  const handleCreateWrongOnlySheet = async () => {
+    if (!user || !activeSheet?.id || creatingWrongOnlySheet) return;
+    setCreatingWrongOnlySheet(true);
+    try {
+      const result = await createWrongOnlyAnswerSheet(user.uid, activeSheet.id);
+      router.push(`/grading/${result.id}?mode=workbook`);
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "오답만 풀기 정답지를 만들지 못했습니다.");
+      setCreatingWrongOnlySheet(false);
     }
   };
 
@@ -504,7 +593,8 @@ export default function GradingPage() {
                         currentWorkbookItem.kind === "choice" ? "short" : "choice",
                       )
                     }
-                    className="h-11 border border-[#214832] bg-[#eef6e9] px-3 text-sm font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer sm:h-10 sm:text-xs"
+                    disabled={currentWorkbookLocked}
+                    className="h-11 border border-[#214832] bg-[#eef6e9] px-3 text-sm font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer disabled:cursor-not-allowed disabled:border-[#d9ded4] disabled:bg-[#f4f6f2] disabled:text-[#9aa39c] sm:h-10 sm:text-xs"
                   >
                     {currentWorkbookItem.kind === "choice" ? "주관식으로 변경" : "객관식으로 변경"}
                   </button>
@@ -527,7 +617,8 @@ export default function GradingPage() {
                           key={choice}
                           type="button"
                           onClick={() => updateAnswer(currentWorkbookItem.number, selected ? "" : value)}
-                          className={`h-16 border-2 text-xl font-black transition cursor-pointer sm:h-14 sm:text-lg ${
+                          disabled={currentWorkbookLocked}
+                          className={`h-16 border-2 text-xl font-black transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-70 sm:h-14 sm:text-lg ${
                             selected
                               ? "border-[#214832] bg-[#214832] text-white"
                               : "border-[#cbd5e1] bg-[#f8fafc] text-[#1e293b] hover:bg-white"
@@ -544,7 +635,8 @@ export default function GradingPage() {
                     value={currentWorkbookValue}
                     onChange={(event) => updateAnswer(currentWorkbookItem.number, event.target.value)}
                     placeholder="단답형 답 입력"
-                    className="h-16 w-full max-w-md border-2 border-[#cbd5e1] bg-[#f8fafc] px-4 text-center font-mono text-xl font-black focus:border-[#214832] focus:outline-hidden sm:h-14 sm:text-lg"
+                    disabled={currentWorkbookLocked}
+                    className="h-16 w-full max-w-md border-2 border-[#cbd5e1] bg-[#f8fafc] px-4 text-center font-mono text-xl font-black focus:border-[#214832] focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-70 sm:h-14 sm:text-lg"
                   />
                 )}
 
@@ -556,11 +648,24 @@ export default function GradingPage() {
                       </div>
                     ) : (
                       <div className="border border-rose-300 bg-rose-50 px-4 py-3 text-base font-black text-rose-600 sm:text-sm">
-                        X 다시 풀어보세요. 정답 번호는 공개하지 않습니다.
+                        X 오답으로 잠겼습니다. 오답만 풀기에서 다시 풀 수 있습니다.
                       </div>
                     )
                   )}
                 </div>
+
+                {currentWorkbookWrongAttempts.length > 0 && (
+                  <div className="mt-3 border border-amber-300 bg-amber-50 px-4 py-3">
+                    <p className="text-xs font-black text-amber-800">이 문제 오답 기록</p>
+                    <p className="mt-1 text-sm font-bold text-amber-900">
+                      전에 선택한 답:{" "}
+                      {currentWorkbookWrongAttempts
+                        .slice(0, 5)
+                        .map((attempt) => attempt.selectedAnswer)
+                        .join(" · ")}
+                    </p>
+                  </div>
+                )}
 
                 <div className="mt-4 hidden flex-wrap gap-2 sm:flex">
                   <button
@@ -574,7 +679,8 @@ export default function GradingPage() {
                   <button
                     type="button"
                     onClick={submitWorkbookAnswer}
-                    className="px-5 py-2 bg-[#214832] text-white text-xs font-bold hover:bg-[#153021] cursor-pointer"
+                    disabled={currentWorkbookSubmitted}
+                    className="px-5 py-2 bg-[#214832] text-white text-xs font-bold hover:bg-[#153021] cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     이 문제 채점
                   </button>
@@ -608,7 +714,8 @@ export default function GradingPage() {
                     <button
                       type="button"
                       onClick={submitWorkbookAnswer}
-                      className="h-12 border border-[#214832] bg-[#214832] text-sm font-black text-white"
+                      disabled={currentWorkbookSubmitted}
+                      className="h-12 border border-[#214832] bg-[#214832] text-sm font-black text-white disabled:opacity-45"
                     >
                       이 문제 채점
                     </button>
@@ -649,6 +756,15 @@ export default function GradingPage() {
                 <p className="mt-1 text-[10px] font-bold text-[#667067]">남음</p>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => void handleCreateWrongOnlySheet()}
+              disabled={creatingWrongOnlySheet || wrongOnlyCount === 0}
+              className="mt-3 h-11 w-full border border-[#a8201a] bg-white text-xs font-black text-[#a8201a] hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-[#d9ded4] disabled:text-[#9aa39c]"
+            >
+              {creatingWrongOnlySheet ? "오답 정답지 생성 중" : `오답만 풀기 만들기 ${wrongOnlyCount}`}
+            </button>
             <div className="mt-5 grid grid-cols-6 gap-1.5 min-[420px]:grid-cols-8">
               {answersList.map((item, index) => {
                 const value = (userAnswers[item.number] ?? "").trim();
@@ -677,6 +793,42 @@ export default function GradingPage() {
                   </button>
                 );
               })}
+            </div>
+
+            <div className="mt-5 border-t border-[#dfe4dc] pt-4">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-black text-[#101612]">최근 오답 기록</h3>
+                <span className="text-xs font-black text-rose-600">{recentWrongAttempts.length}</span>
+              </div>
+              {recentWrongAttempts.length === 0 ? (
+                <p className="mt-3 border border-dashed border-[#cfd7cc] bg-[#fbfcfa] p-3 text-xs font-bold text-[#667067]">
+                  아직 기록된 오답 선택이 없습니다.
+                </p>
+              ) : (
+                <div className="mt-3 divide-y divide-[#edf0ec] border border-[#dfe4dc]">
+                  {recentWrongAttempts.map((attempt) => (
+                    <button
+                      key={attempt.id}
+                      type="button"
+                      onClick={() => {
+                        const targetIndex = answersList.findIndex((item) => item.number === attempt.questionNumber);
+                        if (targetIndex >= 0) moveToWorkbookIndex(targetIndex);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 bg-white px-3 py-2 text-left hover:bg-[#fbfcfa]"
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-xs font-black text-[#101612]">{attempt.questionNumber}번</span>
+                        <span className="mt-0.5 block truncate text-[11px] font-semibold text-[#667067]">
+                          선택 {attempt.selectedAnswer}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[10px] font-bold text-[#8a948c]">
+                        {new Date(attempt.createdAt).toLocaleDateString("ko-KR")}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </aside>
         </div>

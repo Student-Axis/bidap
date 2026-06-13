@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { getUserProfile, updateUserNickname } from "@/app/actions";
+import { getUserProfile, getUserSheets, updateUserNickname } from "@/app/actions";
 
 type UserProfile = {
   id: string;
@@ -13,10 +13,43 @@ type UserProfile = {
   createdAt?: string | null;
 };
 
+type SheetPurpose = "workbook" | "mock" | "exam";
+
+type UserSheet = {
+  id?: number;
+  title: string;
+  pageLabel: string;
+  answers: Array<{ number: number; answer: string }>;
+  userAnswers?: Record<string | number, string> | null;
+  isGraded?: boolean;
+  purpose?: SheetPurpose;
+};
+
+function getPurposeLabel(purpose?: SheetPurpose) {
+  if (purpose === "mock") return "모의고사";
+  if (purpose === "exam") return "시험지";
+  return "문제집";
+}
+
+function getSheetStatus(sheet: UserSheet) {
+  const total = sheet.answers.length;
+  const userAnswers = sheet.userAnswers ?? {};
+  const answered = Object.values(userAnswers).filter((value) => String(value ?? "").trim() !== "").length;
+  const correct = sheet.answers.filter((answer) => {
+    const selected = String(userAnswers[answer.number] ?? userAnswers[String(answer.number)] ?? "").trim();
+    return selected !== "" && selected === answer.answer.trim();
+  }).length;
+
+  if (total > 0 && correct === total) return { answered, correct, total, rate: 100, label: "완료" };
+  if (answered > 0) return { answered, correct, total, rate: total > 0 ? Math.round((answered / total) * 100) : 0, label: "진행중" };
+  return { answered, correct, total, rate: 0, label: "대기" };
+}
+
 export default function MyPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [sheets, setSheets] = useState<UserSheet[]>([]);
   const [nickname, setNickname] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -25,7 +58,9 @@ export default function MyPage() {
     setLoading(true);
     try {
       const nextProfile = await getUserProfile(currentUser.uid, currentUser.email);
+      const nextSheets = await getUserSheets(currentUser.uid);
       setProfile(nextProfile as UserProfile);
+      setSheets(nextSheets as UserSheet[]);
       setNickname(String(nextProfile?.nickname ?? ""));
     } catch (error) {
       console.error(error);
@@ -99,7 +134,9 @@ export default function MyPage() {
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div className="border border-[#dfe4dc] bg-[#fbfcfa] p-3">
               <p className="text-[11px] font-black text-[#667067]">로그인 이메일</p>
-              <p className="mt-1 break-all text-sm font-black">{profile?.email || user?.email || "이메일 없음"}</p>
+              <p className="mt-1 break-all text-sm font-black">
+                {profile?.email || user?.email || (user?.isAnonymous ? "익명 사용자" : "이메일 없음")}
+              </p>
             </div>
             <div className="border border-[#dfe4dc] bg-[#fbfcfa] p-3">
               <p className="text-[11px] font-black text-[#667067]">현재 닉네임</p>
@@ -146,6 +183,63 @@ export default function MyPage() {
             </button>
           </div>
         </form>
+
+        <section className="border border-[#cfd7cc] bg-white p-4 shadow-xs sm:p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-black">정답지별 현황</h2>
+              <p className="mt-1 text-xs font-bold text-[#667067]">익명 계정도 Firebase UID 기준으로 풀이 현황이 유지됩니다.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => router.push("/progress")}
+              className="h-10 shrink-0 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832]"
+            >
+              전체 보기 {sheets.length}
+            </button>
+          </div>
+
+          <div className="mt-4 divide-y divide-[#edf0ec] border border-[#dfe4dc]">
+            {sheets.length === 0 ? (
+              <p className="p-4 text-center text-xs font-bold text-[#667067]">아직 풀이 현황이 없습니다.</p>
+            ) : (
+              sheets.slice(0, 20).map((sheet) => {
+                const status = getSheetStatus(sheet);
+                return (
+                  <button
+                    key={sheet.id ?? sheet.title}
+                    type="button"
+                    onClick={() => sheet.id && router.push(`/grading/${sheet.id}?mode=${sheet.purpose ?? "workbook"}`)}
+                    className="w-full bg-white p-3 text-left hover:bg-[#fbfcfa]"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <p className="truncate text-sm font-black text-[#101612]">{sheet.title}</p>
+                          <span className="border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
+                            {getPurposeLabel(sheet.purpose)}
+                          </span>
+                        </div>
+                        <p className="mt-1 truncate text-xs font-semibold text-[#667067]">
+                          {sheet.pageLabel || "과목 미입력"} · {status.answered}/{status.total}문항 · 정답 {status.correct}
+                        </p>
+                      </div>
+                      <span className="shrink-0 border border-[#dfe4dc] bg-[#fbfcfa] px-2 py-1 text-[11px] font-black text-[#214832]">
+                        {status.label}
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-[minmax(0,1fr)_36px] items-center gap-2">
+                      <div className="h-1.5 overflow-hidden bg-[#e5e9e2]">
+                        <div className="h-full bg-[#214832]" style={{ width: `${status.rate}%` }} />
+                      </div>
+                      <p className="text-right text-[10px] font-bold text-[#667067]">{status.rate}%</p>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </section>
       </section>
     </main>
   );

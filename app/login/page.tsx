@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { 
   auth, 
   googleProvider, 
-  signInWithPopup
+  signInWithPopup,
+  signInAnonymously,
 } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { syncUserSession } from "@/app/actions";
@@ -42,6 +43,19 @@ export default function LoginPage() {
     }
   };
 
+  const handleAnonymousLogin = async () => {
+    try {
+      await signInAnonymously(auth);
+    } catch (e) {
+      console.error(e);
+      const message =
+        e instanceof Error && e.message.includes("auth/operation-not-allowed")
+          ? "Firebase Console에서 Anonymous 로그인을 먼저 활성화해 주세요."
+          : "익명 로그인 진행 중 오류가 발생했습니다.";
+      alert(message);
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#f7f8f4] flex items-center justify-center">
@@ -72,6 +86,15 @@ export default function LoginPage() {
             >
               Google 계정으로 로그인
             </button>
+            <button
+              onClick={handleAnonymousLogin}
+              className="flex h-12 w-full items-center justify-center gap-3 border border-[#214832] bg-[#eef6e9] text-sm font-black text-[#214832] transition hover:bg-[#dff3e2] cursor-pointer"
+            >
+              익명으로 바로 시작
+            </button>
+            <p className="text-center text-xs font-semibold leading-5 text-[#667067]">
+              익명 계정도 문제집별 풀이 현황은 이 기기에 저장된 로그인 세션 기준으로 이어집니다.
+            </p>
           </div>
         </div>
       </div>

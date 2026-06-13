@@ -85,6 +85,30 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+.bidap-room-fab {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(104px + env(safe-area-inset-bottom));
+}
+
+.bidap-room-action-menu {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(176px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 640px) {
+  .bidap-room-fab {
+    right: 24px;
+    bottom: 24px;
+  }
+
+  .bidap-room-action-menu {
+    right: 24px;
+    bottom: 96px;
+  }
+}
+
 @media (max-width: 640px) {
   main {
     padding-left: 12px !important;

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { getSharedSheets } from "@/app/actions";
+import { getSharedSheets, getSharedSheetGroups } from "@/app/actions";
 
 type SharedSheet = {
   id: number;
@@ -15,6 +15,15 @@ type SharedSheet = {
   shareToken: string;
   ownerEmail?: string | null;
   reportCount?: number;
+};
+
+type SharedGroup = {
+  id: number;
+  name: string;
+  shareToken: string;
+  ownerEmail?: string | null;
+  sheetCount: number;
+  answerCount: number;
 };
 
 function getPurposeLabel(purpose?: string) {
@@ -29,6 +38,7 @@ export default function SharedSheetsPage() {
   const [query, setQuery] = useState("");
   const [myOnly, setMyOnly] = useState(false);
   const [sheets, setSheets] = useState<SharedSheet[]>([]);
+  const [groups, setGroups] = useState<SharedGroup[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -45,8 +55,12 @@ export default function SharedSheetsPage() {
     const timeout = window.setTimeout(async () => {
       setLoading(true);
       try {
-        const rows = await getSharedSheets(query, myOnly ? user?.uid ?? null : null);
+        const [rows, groupRows] = await Promise.all([
+          getSharedSheets(query, myOnly ? user?.uid ?? null : null),
+          getSharedSheetGroups(query, myOnly ? user?.uid ?? null : null),
+        ]);
         setSheets(rows as SharedSheet[]);
+        setGroups(groupRows as SharedGroup[]);
       } catch (error) {
         console.error(error);
         alert(error instanceof Error ? error.message : "공유 답지를 불러오지 못했습니다.");
@@ -118,34 +132,59 @@ export default function SharedSheetsPage() {
             <p className="col-span-full border border-[#cfd7cc] bg-white py-10 text-center text-xs font-bold text-[#667067]">
               공유 답지를 검색 중...
             </p>
-          ) : sheets.length === 0 ? (
+          ) : sheets.length === 0 && groups.length === 0 ? (
             <p className="col-span-full border border-dashed border-[#cfd7cc] bg-white py-10 text-center text-xs font-bold text-[#667067]">
               {myOnly ? "내가 공유한 정답지가 없습니다." : "검색 결과가 없습니다."}
             </p>
           ) : (
-            sheets.map((sheet) => (
-              <button
-                key={sheet.id}
-                type="button"
-                onClick={() => router.push(`/shared/${sheet.shareToken}`)}
-                className="min-h-28 border border-[#cfd7cc] bg-white p-4 text-left shadow-xs hover:bg-[#fbfcfa]"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <h2 className="line-clamp-2 text-base font-black text-[#101612] sm:text-sm">{sheet.title}</h2>
-                    <p className="mt-1 text-xs font-semibold leading-5 text-[#667067]">
-                      {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
-                    </p>
+            <>
+              {groups.map((group) => (
+                <button
+                  key={`group-${group.id}`}
+                  type="button"
+                  onClick={() => router.push(`/shared/group/${group.shareToken}`)}
+                  className="min-h-28 border border-[#214832] bg-[#eef6e9] p-4 text-left shadow-xs hover:bg-[#dff3e2]"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="line-clamp-2 text-base font-black text-[#101612] sm:text-sm">{group.name}</h2>
+                      <p className="mt-1 text-xs font-semibold leading-5 text-[#526058]">
+                        그룹 · {group.sheetCount}개 정답지 · {group.answerCount}문항
+                      </p>
+                    </div>
+                    <span className="shrink-0 border border-[#214832] bg-white px-2 py-1 text-[10px] font-black text-[#214832]">
+                      그룹
+                    </span>
                   </div>
-                  <span className="shrink-0 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1 text-[10px] font-black text-[#566158]">
-                    공유
-                  </span>
-                </div>
-                <p className="mt-3 truncate text-xs font-semibold text-[#8a948c] sm:text-[11px]">
-                  등록자 {sheet.ownerEmail || "익명"}
-                </p>
-              </button>
-            ))
+                  <p className="mt-3 truncate text-xs font-semibold text-[#667067] sm:text-[11px]">
+                    등록자 {group.ownerEmail || "익명"}
+                  </p>
+                </button>
+              ))}
+              {sheets.map((sheet) => (
+                <button
+                  key={sheet.id}
+                  type="button"
+                  onClick={() => router.push(`/shared/${sheet.shareToken}`)}
+                  className="min-h-28 border border-[#cfd7cc] bg-white p-4 text-left shadow-xs hover:bg-[#fbfcfa]"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h2 className="line-clamp-2 text-base font-black text-[#101612] sm:text-sm">{sheet.title}</h2>
+                      <p className="mt-1 text-xs font-semibold leading-5 text-[#667067]">
+                        {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
+                      </p>
+                    </div>
+                    <span className="shrink-0 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1 text-[10px] font-black text-[#566158]">
+                      공유
+                    </span>
+                  </div>
+                  <p className="mt-3 truncate text-xs font-semibold text-[#8a948c] sm:text-[11px]">
+                    등록자 {sheet.ownerEmail || "익명"}
+                  </p>
+                </button>
+              ))}
+            </>
           )}
         </div>
       </section>

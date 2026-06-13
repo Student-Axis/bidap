@@ -150,7 +150,15 @@ export default function AdminPage() {
       </header>
 
       <section className="mx-auto grid max-w-7xl gap-3 px-3 py-3 sm:px-5 sm:py-4 lg:grid-cols-[1fr_1.2fr]">
-        <div className="grid grid-cols-3 gap-2 lg:grid-cols-1">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-1">
+          <button
+            type="button"
+            onClick={() => router.push("/admin/analytics")}
+            className="border border-[#214832] bg-[#eef6e9] p-3 text-left shadow-xs hover:bg-[#dff3e2] sm:p-4"
+          >
+            <span className="block text-[11px] font-black text-[#214832]">학습 통계</span>
+            <strong className="mt-2 block text-lg font-black text-[#101612] sm:text-2xl">열기</strong>
+          </button>
           <button
             type="button"
             onClick={() => router.push("/admin/reports")}

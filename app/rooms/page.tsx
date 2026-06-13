@@ -39,6 +39,8 @@ export default function RoomsPage() {
   const [saving, setSaving] = useState(false);
   const [roomName, setRoomName] = useState("");
   const [inviteToken, setInviteToken] = useState("");
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<"create" | "join" | null>(null);
 
   const loadRooms = useCallback(async (uid: string) => {
     setLoading(true);
@@ -65,6 +67,7 @@ export default function RoomsPage() {
       const token = params.get("invite");
       if (token) {
         setInviteToken(token);
+        setModalMode("join");
       }
       void loadRooms(currentUser.uid);
     });
@@ -80,6 +83,7 @@ export default function RoomsPage() {
     try {
       const room = await createStudyRoom(user.uid, user.email, roomName);
       setRoomName("");
+      setModalMode(null);
       router.push(`/rooms/${room.id}`);
     } catch (error) {
       console.error(error);
@@ -97,6 +101,7 @@ export default function RoomsPage() {
     try {
       const room = await joinRoomByToken(extractInviteToken(inviteToken), user.uid, user.email);
       setInviteToken("");
+      setModalMode(null);
       router.push(`/rooms/${room.id}`);
     } catch (error) {
       console.error(error);
@@ -124,47 +129,13 @@ export default function RoomsPage() {
         </div>
       </header>
 
-      <section className="mx-auto grid max-w-7xl gap-3 px-3 py-3 sm:px-5 sm:py-4 lg:grid-cols-[380px_1fr]">
-        <div className="grid gap-3">
-          <form onSubmit={handleCreate} className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
-            <h2 className="text-base font-black">새 방 만들기</h2>
-            <input
-              value={roomName}
-              onChange={(event) => setRoomName(event.target.value)}
-              placeholder="예: 6월 모고 같이 풀기"
-              className="mt-3 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden focus:border-[#214832]"
-            />
-            <button
-              type="submit"
-              disabled={saving || roomName.trim() === ""}
-              className="mt-2 h-12 w-full border border-[#214832] bg-[#214832] text-sm font-black text-white disabled:opacity-45"
-            >
-              방 생성
-            </button>
-          </form>
-
-          <form onSubmit={handleJoin} className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
-            <h2 className="text-base font-black">초대 링크로 입장</h2>
-            <input
-              value={inviteToken}
-              onChange={(event) => setInviteToken(event.target.value)}
-              placeholder="초대 코드 또는 링크"
-              className="mt-3 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden focus:border-[#214832]"
-            />
-            <button
-              type="submit"
-              disabled={saving || inviteToken.trim() === ""}
-              className="mt-2 h-12 w-full border border-[#214832] bg-[#eef6e9] text-sm font-black text-[#214832] disabled:opacity-45"
-            >
-              입장
-            </button>
-          </form>
-        </div>
-
+      <section className="mx-auto max-w-7xl px-3 py-3 pb-28 sm:px-5 sm:py-4">
         <section className="border border-[#cfd7cc] bg-white shadow-xs">
           <div className="border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-3 sm:px-4">
             <h2 className="text-base font-black">내 방</h2>
-            <p className="mt-0.5 text-xs font-bold text-[#667067]">{rooms.length}개 참여 중</p>
+            <p className="mt-0.5 text-xs font-bold text-[#667067]">
+              {rooms.length}개 참여 중 · 오른쪽 아래 +에서 방을 만들거나 초대로 입장
+            </p>
           </div>
 
           {loading ? (
@@ -196,6 +167,131 @@ export default function RoomsPage() {
           )}
         </section>
       </section>
+
+      {actionMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/20"
+          role="presentation"
+          onClick={() => setActionMenuOpen(false)}
+        >
+          <div
+            className="bidap-room-action-menu grid w-[min(280px,calc(100vw-32px))] gap-2"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setActionMenuOpen(false);
+                setModalMode("create");
+              }}
+              className="min-h-14 border border-[#214832] bg-[#214832] px-4 text-left text-sm font-black text-white shadow-lg"
+            >
+              방 추가
+              <span className="mt-1 block text-xs font-bold text-white/80">새 스터디 방을 만듭니다.</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionMenuOpen(false);
+                setModalMode("join");
+              }}
+              className="min-h-14 border border-[#214832] bg-white px-4 text-left text-sm font-black text-[#214832] shadow-lg"
+            >
+              방 참여
+              <span className="mt-1 block text-xs font-bold text-[#667067]">초대 코드 또는 링크를 입력합니다.</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setActionMenuOpen((open) => !open)}
+        className="bidap-room-fab z-50 flex h-16 w-16 items-center justify-center rounded-full border border-[#214832] bg-[#214832] text-3xl font-black leading-none text-white shadow-xl transition hover:bg-[#183625]"
+        aria-label="방 액션 열기"
+        aria-expanded={actionMenuOpen}
+      >
+        +
+      </button>
+
+      {modalMode && (
+        <div
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/45 px-3 sm:items-center sm:py-6"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!saving) setModalMode(null);
+          }}
+        >
+          <form
+            onSubmit={modalMode === "create" ? handleCreate : handleJoin}
+            className="w-full max-w-md border border-[#cfd7cc] bg-white p-4 shadow-xl sm:p-5"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-black text-[#214832]">
+                  {modalMode === "create" ? "ROOM CREATE" : "ROOM JOIN"}
+                </p>
+                <h2 className="mt-1 text-lg font-black text-[#101612]">
+                  {modalMode === "create" ? "새 방 만들기" : "초대 링크로 입장"}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMode(null)}
+                disabled={saving}
+                className="h-10 w-10 shrink-0 border border-[#cfd7cc] bg-white text-lg font-black disabled:opacity-45"
+                aria-label="팝업 닫기"
+              >
+                ×
+              </button>
+            </div>
+
+            {modalMode === "create" ? (
+              <label className="mt-4 block">
+                <span className="text-xs font-black text-[#566158]">방 이름</span>
+                <input
+                  autoFocus
+                  value={roomName}
+                  onChange={(event) => setRoomName(event.target.value)}
+                  placeholder="예: 6월 모고 같이 풀기"
+                  className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden focus:border-[#214832]"
+                />
+              </label>
+            ) : (
+              <label className="mt-4 block">
+                <span className="text-xs font-black text-[#566158]">초대 코드 또는 링크</span>
+                <input
+                  autoFocus
+                  value={inviteToken}
+                  onChange={(event) => setInviteToken(event.target.value)}
+                  placeholder="초대 코드 또는 링크"
+                  className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden focus:border-[#214832]"
+                />
+              </label>
+            )}
+
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setModalMode(null)}
+                disabled={saving}
+                className="h-12 border border-[#cfd7cc] bg-white text-sm font-black text-[#566158] disabled:opacity-45"
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                disabled={saving || (modalMode === "create" ? roomName.trim() === "" : inviteToken.trim() === "")}
+                className="h-12 border border-[#214832] bg-[#214832] text-sm font-black text-white disabled:opacity-45"
+              >
+                {saving ? "처리 중" : modalMode === "create" ? "방 생성" : "입장"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   );
 }

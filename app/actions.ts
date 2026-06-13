@@ -49,38 +49,6 @@ function pickJsonObject(text: string) {
   return cleanText;
 }
 
-function getBase64Payload(dataUrl: string) {
-  const [, payload] = dataUrl.split(",");
-  return payload || dataUrl;
-}
-
-function getTextFromAiResponse(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (!value || typeof value !== "object") return "";
-
-  const record = value as Record<string, unknown>;
-  const directKeys = ["message", "response", "content", "text", "answer", "output"];
-  for (const key of directKeys) {
-    const text = getTextFromAiResponse(record[key]);
-    if (text.trim()) return text;
-  }
-
-  const choices = record.choices;
-  if (Array.isArray(choices)) {
-    for (const choice of choices) {
-      const text = getTextFromAiResponse(choice);
-      if (text.trim()) return text;
-    }
-  }
-
-  if ("data" in record && record.data !== value) {
-    const text = getTextFromAiResponse(record.data);
-    if (text.trim()) return text;
-  }
-
-  return "";
-}
-
 function buildScanResultFromAiJson(content: string) {
   let parsed: {
     title?: string;
@@ -136,54 +104,8 @@ function createAnswerScanPrompt() {
   ].join("\n");
 }
 
-async function extractWithChipp(data: { mimeType: string; dataUrl: string }, prompt: string) {
-  const apiKey = process.env.CHIPP_API_KEY;
-  const appChatUrl =
-    process.env.CHIPP_APP_CHAT_URL ??
-    "https://build.chipp.ai/api/v1/apps/7a9d95db-719a-41d1-b3d3-ba5920825ca1/chat";
-  if (!apiKey) {
-    throw new Error("CHIPP_API_KEY 환경 변수가 없습니다.");
-  }
-
-  const response = await fetch(appChatUrl, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      message: prompt,
-      images: [
-        {
-          data: getBase64Payload(data.dataUrl),
-          mimeType: data.mimeType,
-        },
-      ],
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    if (response.status === 401) {
-      throw new Error("Chipp 인증에 실패했습니다. Chipp 앱 chat 키가 만료되었거나 이 앱에 접근 권한이 없습니다.");
-    }
-    throw new Error(`Chipp 스캔 실패: ${response.status} ${errorText.slice(0, 300)}`);
-  }
-
-  const result = await response.json();
-  const content = getTextFromAiResponse(result);
-  if (!content.trim()) {
-    throw new Error("Chipp가 빈 응답을 반환했습니다.");
-  }
-  return content;
-}
-
 function getOpenAiApiKey() {
   return process.env.OPENAI_API_KEY || process.env.OPENAIKAPIKEY || "";
-}
-
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
 }
 
 async function extractWithOpenAi(data: { mimeType: string; dataUrl: string }, prompt: string) {
@@ -432,6 +354,54 @@ async function setupTables() {
   `;
 
   await sql`
+    CREATE TABLE IF NOT EXISTS answer_sheet_groups (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(255) NOT NULL,
+      user_id VARCHAR(128) NOT NULL,
+      is_shared BOOLEAN DEFAULT FALSE,
+      share_token VARCHAR(64),
+      share_blocked BOOLEAN DEFAULT FALSE,
+      imported_from_share BOOLEAN DEFAULT FALSE,
+      shared_at TIMESTAMP,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_sheet_group_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS answer_sheet_group_items (
+      group_id INTEGER NOT NULL,
+      sheet_id INTEGER NOT NULL,
+      sort_order INTEGER DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (group_id, sheet_id),
+      CONSTRAINT fk_sheet_group_item_group FOREIGN KEY (group_id) REFERENCES answer_sheet_groups(id) ON DELETE CASCADE,
+      CONSTRAINT fk_sheet_group_item_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_answer_sheet_groups_share_token
+    ON answer_sheet_groups (share_token)
+    WHERE share_token IS NOT NULL;
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_sheet_groups_user_id
+    ON answer_sheet_groups (user_id, created_at DESC);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_sheet_groups_shared_lookup
+    ON answer_sheet_groups (is_shared, share_blocked, shared_at DESC);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_sheet_group_items_sheet_id
+    ON answer_sheet_group_items (sheet_id);
+  `;
+
+  await sql`
     UPDATE answer_sheets
     SET imported_from_share = TRUE
     WHERE title LIKE '[공유] %'
@@ -446,6 +416,32 @@ async function setupTables() {
   await sql`
     CREATE INDEX IF NOT EXISTS idx_user_progress_sheet_id
     ON user_progress (sheet_id);
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS answer_attempts (
+      id SERIAL PRIMARY KEY,
+      user_id VARCHAR(128) NOT NULL,
+      sheet_id INTEGER NOT NULL,
+      question_number INTEGER NOT NULL,
+      selected_answer TEXT NOT NULL,
+      correct_answer TEXT NOT NULL,
+      is_correct BOOLEAN NOT NULL,
+      mode VARCHAR(20) DEFAULT 'workbook',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_answer_attempt_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      CONSTRAINT fk_answer_attempt_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_attempts_user_sheet
+    ON answer_attempts (user_id, sheet_id, created_at DESC);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_attempts_sheet_question
+    ON answer_attempts (sheet_id, question_number, is_correct, created_at DESC);
   `;
 
   await sql`
@@ -786,6 +782,184 @@ export async function getUserSheets(userId: string) {
   return rows;
 }
 
+function normalizeGroupName(name: string) {
+  const cleanName = name.trim().replace(/\s+/g, " ");
+  if (cleanName.length < 1) {
+    throw new Error("그룹 이름을 입력해 주세요.");
+  }
+  if (cleanName.length > 60) {
+    throw new Error("그룹 이름은 60자 이하로 입력해 주세요.");
+  }
+  return cleanName;
+}
+
+function normalizeSheetIds(sheetIds: number[]) {
+  return Array.from(
+    new Set(
+      sheetIds
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id > 0),
+    ),
+  );
+}
+
+export async function getUserSheetGroups(userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  const rows = await sql`
+    SELECT
+      g.id,
+      g.name,
+      COALESCE(g.is_shared, false) as "isShared",
+      g.share_token as "shareToken",
+      COALESCE(g.share_blocked, false) as "shareBlocked",
+      COALESCE(g.imported_from_share, false) as "importedFromShare",
+      g.shared_at as "sharedAt",
+      g.created_at as "createdAt",
+      COALESCE(
+        jsonb_agg(
+          jsonb_build_object(
+            'id', s.id,
+            'title', s.title,
+            'pageLabel', s.page_label,
+            'answers', s.answers,
+            'purpose', COALESCE(s.purpose, 'workbook'),
+            'isShared', COALESCE(s.is_shared, false),
+            'importedFromShare', COALESCE(s.imported_from_share, false),
+            'userAnswers', p.user_answers,
+            'isGraded', COALESCE(p.is_graded, false)
+          )
+          ORDER BY gi.sort_order, gi.created_at, s.id
+        ) FILTER (WHERE s.id IS NOT NULL),
+        '[]'::jsonb
+      ) as sheets
+    FROM answer_sheet_groups g
+    LEFT JOIN answer_sheet_group_items gi ON gi.group_id = g.id
+    LEFT JOIN answer_sheets s ON s.id = gi.sheet_id AND s.user_id = ${userId}
+    LEFT JOIN user_progress p ON p.sheet_id = s.id AND p.user_id = ${userId}
+    WHERE g.user_id = ${userId}
+    GROUP BY g.id
+    ORDER BY g.created_at DESC
+  `;
+
+  return rows;
+}
+
+export async function createAnswerSheetGroup(userId: string, name: string, sheetIds: number[]) {
+  await ensureTables();
+  const sql = getDb();
+  const cleanName = normalizeGroupName(name);
+  const cleanSheetIds = normalizeSheetIds(sheetIds);
+
+  if (cleanSheetIds.length === 0) {
+    throw new Error("그룹에 넣을 정답지를 하나 이상 선택해 주세요.");
+  }
+
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${userId}, null)
+    ON CONFLICT (id) DO NOTHING
+  `;
+
+  const ownedSheets = await sql`
+    SELECT id
+    FROM answer_sheets
+    WHERE user_id = ${userId}
+      AND id = ANY(${cleanSheetIds})
+    ORDER BY id
+  `;
+
+  if (ownedSheets.length !== cleanSheetIds.length) {
+    throw new Error("선택한 정답지 중 접근할 수 없는 항목이 있습니다.");
+  }
+
+  const groupRows = await sql`
+    INSERT INTO answer_sheet_groups (name, user_id)
+    VALUES (${cleanName}, ${userId})
+    RETURNING id
+  `;
+
+  const groupId = Number(groupRows[0].id);
+  for (const [index, sheetId] of cleanSheetIds.entries()) {
+    await sql`
+      INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
+      VALUES (${groupId}, ${sheetId}, ${index})
+      ON CONFLICT (group_id, sheet_id) DO UPDATE
+      SET sort_order = EXCLUDED.sort_order
+    `;
+  }
+
+  const groups = await getUserSheetGroups(userId);
+  return groups.find((group) => Number(group.id) === groupId) ?? { id: groupId, name: cleanName, sheets: [] };
+}
+
+export async function updateAnswerSheetGroup(groupId: number, userId: string, name: string, sheetIds: number[]) {
+  await ensureTables();
+  const sql = getDb();
+  const cleanName = normalizeGroupName(name);
+  const cleanSheetIds = normalizeSheetIds(sheetIds);
+
+  if (cleanSheetIds.length === 0) {
+    throw new Error("그룹에 넣을 정답지를 하나 이상 선택해 주세요.");
+  }
+
+  const ownedSheets = await sql`
+    SELECT id
+    FROM answer_sheets
+    WHERE user_id = ${userId}
+      AND id = ANY(${cleanSheetIds})
+    ORDER BY id
+  `;
+
+  if (ownedSheets.length !== cleanSheetIds.length) {
+    throw new Error("선택한 정답지 중 접근할 수 없는 항목이 있습니다.");
+  }
+
+  const updated = await sql`
+    UPDATE answer_sheet_groups
+    SET name = ${cleanName}
+    WHERE id = ${groupId} AND user_id = ${userId}
+    RETURNING id
+  `;
+
+  if (updated.length === 0) {
+    throw new Error("수정할 그룹을 찾지 못했거나 권한이 없습니다.");
+  }
+
+  await sql`
+    DELETE FROM answer_sheet_group_items
+    WHERE group_id = ${groupId}
+  `;
+
+  for (const [index, sheetId] of cleanSheetIds.entries()) {
+    await sql`
+      INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
+      VALUES (${groupId}, ${sheetId}, ${index})
+    `;
+  }
+
+  const groups = await getUserSheetGroups(userId);
+  return groups.find((group) => Number(group.id) === groupId) ?? null;
+}
+
+export async function deleteAnswerSheetGroup(groupId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  const result = await sql`
+    DELETE FROM answer_sheet_groups
+    WHERE id = ${groupId} AND user_id = ${userId}
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("삭제할 그룹을 찾지 못했거나 권한이 없습니다.");
+  }
+
+  return { success: true };
+}
+
 export async function getAccessibleSheet(userId: string, sheetId: number) {
   await ensureTables();
   const sql = getDb();
@@ -973,6 +1147,260 @@ export async function getUserProgress(userId: string, sheetId: number) {
   return rows[0] || null;
 }
 
+function normalizeAttemptMode(mode: string | undefined) {
+  return mode === "mock" || mode === "exam" || mode === "room_exam" ? mode : "workbook";
+}
+
+function parseStoredAnswers(value: unknown): StoredAnswer[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is StoredAnswer => {
+      if (!item || typeof item !== "object") return false;
+      const record = item as Partial<StoredAnswer>;
+      return Number.isFinite(Number(record.number)) && String(record.answer ?? "").trim() !== "";
+    });
+  }
+  return [];
+}
+
+function parseUserAnswers(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, answer]) => [key, String(answer ?? "")]),
+  );
+}
+
+async function assertSheetAccessible(sql: ReturnType<typeof getDb>, userId: string, sheetId: number) {
+  const rows = await sql`
+    SELECT
+      id,
+      title,
+      page_label,
+      columns,
+      answers,
+      warnings,
+      purpose,
+      mock_subject,
+      default_score_points
+    FROM answer_sheets s
+    WHERE s.id = ${sheetId}
+      AND (
+        s.user_id = ${userId}
+        OR EXISTS (
+          SELECT 1
+          FROM room_sheets rs
+          JOIN room_members rm ON rm.room_id = rs.room_id
+          WHERE rs.sheet_id = s.id AND rm.user_id = ${userId}
+        )
+      )
+    LIMIT 1
+  `;
+
+  if (rows.length === 0) {
+    throw new Error("정답지 접근 권한이 없습니다.");
+  }
+
+  return rows[0];
+}
+
+export async function createWrongOnlyAnswerSheet(userId: string, sheetId: number) {
+  await ensureTables();
+  const sql = getDb();
+  const sheet = await assertSheetAccessible(sql, userId, sheetId);
+  const sourceAnswers = parseStoredAnswers(sheet.answers);
+
+  if (sourceAnswers.length === 0) {
+    throw new Error("오답 정답지를 만들 원본 문항이 없습니다.");
+  }
+
+  const progressId = `${userId}_${sheetId}`;
+  const [progressRows, wrongAttemptRows] = await Promise.all([
+    sql`
+      SELECT user_answers as "userAnswers"
+      FROM user_progress
+      WHERE id = ${progressId}
+      LIMIT 1
+    `,
+    sql`
+      SELECT DISTINCT question_number as "questionNumber"
+      FROM answer_attempts
+      WHERE user_id = ${userId}
+        AND sheet_id = ${sheetId}
+        AND is_correct = false
+    `,
+  ]);
+
+  const userAnswers = parseUserAnswers(progressRows[0]?.userAnswers);
+  const answerByNumber = new Map(sourceAnswers.map((answer) => [Number(answer.number), answer]));
+  const wrongNumbers = new Set<number>();
+
+  for (const answer of sourceAnswers) {
+    const selected = String(userAnswers[String(answer.number)] ?? userAnswers[answer.number] ?? "").trim();
+    if (selected && selected !== answer.answer.trim()) {
+      wrongNumbers.add(Number(answer.number));
+    }
+  }
+
+  for (const row of wrongAttemptRows) {
+    const questionNumber = Number(row.questionNumber);
+    const answer = answerByNumber.get(questionNumber);
+    if (!answer) continue;
+
+    const selected = String(userAnswers[String(questionNumber)] ?? userAnswers[questionNumber] ?? "").trim();
+    if (selected !== answer.answer.trim()) {
+      wrongNumbers.add(questionNumber);
+    }
+  }
+
+  const wrongAnswers = sourceAnswers
+    .filter((answer) => wrongNumbers.has(Number(answer.number)))
+    .sort((left, right) => Number(left.number) - Number(right.number));
+
+  if (wrongAnswers.length === 0) {
+    throw new Error("오답만 풀기로 만들 문항이 없습니다. 먼저 틀린 문제를 기록해 주세요.");
+  }
+
+  const columns = Math.max(1, Math.ceil(wrongAnswers.length / 20));
+  const answers = wrongAnswers.map((answer, index) => ({
+    ...answer,
+    column: Math.floor(index / 20) + 1,
+  }));
+  const sourceTitle = String(sheet.title ?? "정답지");
+  const title = `[오답] ${sourceTitle}`.slice(0, 255);
+  const pageLabel = `${String(sheet.page_label ?? "문제집")} 오답 ${wrongAnswers.length}문항`.slice(0, 50);
+  const defaultScorePoints =
+    sheet.default_score_points && typeof sheet.default_score_points === "object" && !Array.isArray(sheet.default_score_points)
+      ? Object.fromEntries(
+          wrongAnswers
+            .map((answer) => {
+              const score = (sheet.default_score_points as Record<string, unknown>)[String(answer.number)];
+              return [answer.number, Number(score)];
+            })
+            .filter(([, score]) => Number.isFinite(score)),
+        )
+      : null;
+
+  const result = await sql`
+    INSERT INTO answer_sheets (
+      title,
+      page_label,
+      columns,
+      answers,
+      warnings,
+      ocr_text,
+      purpose,
+      mock_subject,
+      default_score_points,
+      user_id
+    )
+    VALUES (
+      ${title},
+      ${pageLabel},
+      ${columns},
+      ${JSON.stringify(answers)},
+      ${JSON.stringify([
+        `${sourceTitle}에서 오답 ${wrongAnswers.length}문항만 모아 자동 생성했습니다.`,
+        "원본 문항 번호를 유지합니다.",
+      ])},
+      NULL,
+      'workbook',
+      ${sheet.mock_subject ?? null},
+      ${defaultScorePoints ? JSON.stringify(defaultScorePoints) : null},
+      ${userId}
+    )
+    RETURNING id, title, page_label as "pageLabel", answers, purpose, created_at as "createdAt"
+  `;
+
+  return result[0];
+}
+
+export async function recordAnswerAttempt(data: {
+  userId: string;
+  sheetId: number;
+  questionNumber: number;
+  selectedAnswer: string;
+  mode?: "workbook" | "mock" | "exam" | "room_exam";
+}) {
+  await ensureTables();
+  const sql = getDb();
+  const cleanSelectedAnswer = data.selectedAnswer.trim();
+  const questionNumber = Number(data.questionNumber);
+
+  if (!Number.isInteger(questionNumber) || questionNumber <= 0) {
+    throw new Error("문항 번호가 올바르지 않습니다.");
+  }
+  if (cleanSelectedAnswer.length === 0) {
+    throw new Error("기록할 답안이 없습니다.");
+  }
+
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${data.userId}, null)
+    ON CONFLICT (id) DO NOTHING
+  `;
+
+  const sheet = await assertSheetAccessible(sql, data.userId, data.sheetId);
+  const answer = parseStoredAnswers(sheet.answers).find((item) => Number(item.number) === questionNumber);
+  if (!answer) {
+    throw new Error("해당 문항을 정답지에서 찾지 못했습니다.");
+  }
+
+  const correctAnswer = answer.answer.trim();
+  const isCorrect = cleanSelectedAnswer === correctAnswer;
+  const result = await sql`
+    INSERT INTO answer_attempts (
+      user_id,
+      sheet_id,
+      question_number,
+      selected_answer,
+      correct_answer,
+      is_correct,
+      mode
+    )
+    VALUES (
+      ${data.userId},
+      ${data.sheetId},
+      ${questionNumber},
+      ${cleanSelectedAnswer},
+      ${correctAnswer},
+      ${isCorrect},
+      ${normalizeAttemptMode(data.mode)}
+    )
+    RETURNING
+      id,
+      question_number as "questionNumber",
+      selected_answer as "selectedAnswer",
+      is_correct as "isCorrect",
+      mode,
+      created_at as "createdAt"
+  `;
+
+  return result[0];
+}
+
+export async function getAnswerAttemptHistory(userId: string, sheetId: number) {
+  await ensureTables();
+  const sql = getDb();
+  await assertSheetAccessible(sql, userId, sheetId);
+
+  return sql`
+    SELECT
+      id,
+      question_number as "questionNumber",
+      selected_answer as "selectedAnswer",
+      is_correct as "isCorrect",
+      mode,
+      created_at as "createdAt"
+    FROM answer_attempts
+    WHERE user_id = ${userId}
+      AND sheet_id = ${sheetId}
+    ORDER BY created_at DESC, id DESC
+    LIMIT 300
+  `;
+}
+
 export async function shareAnswerSheet(sheetId: number, userId: string) {
   await ensureTables();
   const sql = getDb();
@@ -1016,6 +1444,61 @@ export async function unshareAnswerSheet(sheetId: number, userId: string) {
   return { success: true };
 }
 
+export async function shareAnswerSheetGroup(groupId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  const token = createShareToken();
+
+  const result = await sql`
+    UPDATE answer_sheet_groups g
+    SET
+      is_shared = TRUE,
+      share_token = COALESCE(g.share_token, ${token}),
+      shared_at = COALESCE(g.shared_at, CURRENT_TIMESTAMP)
+    WHERE g.id = ${groupId}
+      AND g.user_id = ${userId}
+      AND COALESCE(g.share_blocked, false) = false
+      AND COALESCE(g.imported_from_share, false) = false
+      AND EXISTS (
+        SELECT 1
+        FROM answer_sheet_group_items gi
+        WHERE gi.group_id = g.id
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM answer_sheet_group_items gi
+        JOIN answer_sheets s ON s.id = gi.sheet_id
+        WHERE gi.group_id = g.id
+          AND COALESCE(s.imported_from_share, false) = true
+      )
+    RETURNING g.id, g.name, g.share_token as "shareToken"
+  `;
+
+  if (result.length === 0) {
+    throw new Error("공유할 그룹을 찾지 못했거나, 공유에서 가져온 정답지가 포함되어 다시 공유할 수 없습니다.");
+  }
+
+  return result[0];
+}
+
+export async function unshareAnswerSheetGroup(groupId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  const result = await sql`
+    UPDATE answer_sheet_groups
+    SET is_shared = FALSE
+    WHERE id = ${groupId} AND user_id = ${userId}
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("공유 해제할 그룹을 찾지 못했거나 권한이 없습니다.");
+  }
+
+  return { success: true };
+}
+
 export async function getSharedSheets(query = "", ownerUserId?: string | null) {
   await ensureTables();
   const sql = getDb();
@@ -1044,6 +1527,38 @@ export async function getSharedSheets(query = "", ownerUserId?: string | null) {
       AND (${query.trim()} = '' OR s.title ILIKE ${keyword} OR s.page_label ILIKE ${keyword})
     GROUP BY s.id, u.email
     ORDER BY s.shared_at DESC NULLS LAST, s.created_at DESC
+    LIMIT 60
+  `;
+
+  return rows;
+}
+
+export async function getSharedSheetGroups(query = "", ownerUserId?: string | null) {
+  await ensureTables();
+  const sql = getDb();
+  const keyword = `%${query.trim()}%`;
+  const ownerFilter = ownerUserId ?? null;
+
+  const rows = await sql`
+    SELECT
+      g.id,
+      g.name,
+      g.share_token as "shareToken",
+      g.shared_at as "sharedAt",
+      u.email as "ownerEmail",
+      COUNT(gi.sheet_id)::int as "sheetCount",
+      COALESCE(SUM(jsonb_array_length(s.answers)), 0)::int as "answerCount"
+    FROM answer_sheet_groups g
+    LEFT JOIN users u ON u.id = g.user_id
+    LEFT JOIN answer_sheet_group_items gi ON gi.group_id = g.id
+    LEFT JOIN answer_sheets s ON s.id = gi.sheet_id
+    WHERE COALESCE(g.is_shared, false) = true
+      AND COALESCE(g.share_blocked, false) = false
+      AND g.share_token IS NOT NULL
+      AND (${ownerFilter}::text IS NULL OR g.user_id = ${ownerFilter})
+      AND (${query.trim()} = '' OR g.name ILIKE ${keyword} OR s.title ILIKE ${keyword} OR s.page_label ILIKE ${keyword})
+    GROUP BY g.id, u.email
+    ORDER BY g.shared_at DESC NULLS LAST, g.created_at DESC
     LIMIT 60
   `;
 
@@ -1129,6 +1644,140 @@ export async function cloneSharedSheet(token: string, userId: string) {
   return result[0];
 }
 
+export async function getSharedSheetGroupByToken(token: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  const rows = await sql`
+    SELECT
+      g.id,
+      g.name,
+      g.share_token as "shareToken",
+      g.shared_at as "sharedAt",
+      u.email as "ownerEmail",
+      COALESCE(
+        jsonb_agg(
+          jsonb_build_object(
+            'id', s.id,
+            'title', s.title,
+            'pageLabel', s.page_label,
+            'columns', s.columns,
+            'answers', s.answers,
+            'warnings', s.warnings,
+            'purpose', COALESCE(s.purpose, 'workbook'),
+            'mockSubject', s.mock_subject,
+            'defaultScorePoints', s.default_score_points
+          )
+          ORDER BY gi.sort_order, gi.created_at, s.id
+        ) FILTER (WHERE s.id IS NOT NULL),
+        '[]'::jsonb
+      ) as sheets
+    FROM answer_sheet_groups g
+    LEFT JOIN users u ON u.id = g.user_id
+    LEFT JOIN answer_sheet_group_items gi ON gi.group_id = g.id
+    LEFT JOIN answer_sheets s ON s.id = gi.sheet_id
+    WHERE g.share_token = ${token}
+      AND COALESCE(g.is_shared, false) = true
+      AND COALESCE(g.share_blocked, false) = false
+    GROUP BY g.id, u.email
+    LIMIT 1
+  `;
+
+  return rows[0] ?? null;
+}
+
+export async function cloneSharedSheetGroup(token: string, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  await sql`
+    INSERT INTO users (id, email)
+    VALUES (${userId}, null)
+    ON CONFLICT (id) DO NOTHING
+  `;
+
+  const groups = await sql`
+    SELECT id, name
+    FROM answer_sheet_groups
+    WHERE share_token = ${token}
+      AND COALESCE(is_shared, false) = true
+      AND COALESCE(share_blocked, false) = false
+    LIMIT 1
+  `;
+
+  if (groups.length === 0) {
+    throw new Error("가져올 수 있는 공유 그룹이 없습니다.");
+  }
+
+  const sourceGroupId = Number(groups[0].id);
+  const sourceSheets = await sql`
+    SELECT
+      s.title,
+      s.page_label,
+      s.columns,
+      s.answers,
+      s.warnings,
+      s.purpose,
+      s.mock_subject,
+      s.default_score_points,
+      gi.sort_order
+    FROM answer_sheet_group_items gi
+    JOIN answer_sheets s ON s.id = gi.sheet_id
+    WHERE gi.group_id = ${sourceGroupId}
+    ORDER BY gi.sort_order, gi.created_at, s.id
+  `;
+
+  if (sourceSheets.length === 0) {
+    throw new Error("공유 그룹 안에 가져올 정답지가 없습니다.");
+  }
+
+  const groupRows = await sql`
+    INSERT INTO answer_sheet_groups (name, user_id, imported_from_share)
+    VALUES (${`[공유] ${groups[0].name}`}, ${userId}, TRUE)
+    RETURNING id
+  `;
+  const newGroupId = Number(groupRows[0].id);
+
+  for (const [index, sheet] of sourceSheets.entries()) {
+    const sheetRows = await sql`
+      INSERT INTO answer_sheets (
+        title,
+        page_label,
+        columns,
+        answers,
+        warnings,
+        ocr_text,
+        purpose,
+        mock_subject,
+        default_score_points,
+        imported_from_share,
+        user_id
+      )
+      VALUES (
+        ${`[공유] ${sheet.title}`},
+        ${sheet.page_label},
+        ${sheet.columns},
+        ${JSON.stringify(sheet.answers)},
+        ${JSON.stringify(sheet.warnings ?? [])},
+        NULL,
+        ${sheet.purpose ?? "workbook"},
+        ${sheet.mock_subject ?? null},
+        ${sheet.default_score_points ? JSON.stringify(sheet.default_score_points) : null},
+        TRUE,
+        ${userId}
+      )
+      RETURNING id
+    `;
+
+    await sql`
+      INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
+      VALUES (${newGroupId}, ${Number(sheetRows[0].id)}, ${Number(sheet.sort_order ?? index)})
+    `;
+  }
+
+  return { id: newGroupId };
+}
+
 export async function reportSharedSheet(token: string, reporterUserId: string | null, reason: string) {
   await ensureTables();
   const sql = getDb();
@@ -1195,6 +1844,206 @@ export async function getAdminSummary(adminEmail: string | null) {
     sharedSheets: Number(sharedSheets[0]?.count ?? 0),
     blockedSheets: Number(blockedSheets[0]?.count ?? 0),
     admins,
+  };
+}
+
+export async function getAdminLearningAnalytics(adminEmail: string | null) {
+  await assertAdminEmail(adminEmail);
+  const sql = getDb();
+
+  const [totals, progressRows, recentWrongAttempts] = await Promise.all([
+    sql`
+      SELECT
+        (SELECT COUNT(*)::int FROM users) as "userCount",
+        (SELECT COUNT(*)::int FROM answer_sheets) as "sheetCount",
+        (SELECT COUNT(*)::int FROM user_progress) as "progressCount",
+        (SELECT COUNT(*)::int FROM answer_attempts) as "attemptCount",
+        (SELECT COUNT(*)::int FROM answer_attempts WHERE is_correct = false) as "wrongAttemptCount"
+    `,
+    sql`
+      SELECT
+        s.id as "sheetId",
+        s.title,
+        s.page_label as "pageLabel",
+        COALESCE(s.purpose, 'workbook') as purpose,
+        s.answers,
+        owner.email as "ownerEmail",
+        p.user_id as "learnerUserId",
+        p.user_answers as "userAnswers",
+        COALESCE(p.is_graded, false) as "isGraded",
+        p.updated_at as "updatedAt"
+      FROM answer_sheets s
+      LEFT JOIN users owner ON owner.id = s.user_id
+      LEFT JOIN user_progress p ON p.sheet_id = s.id
+      ORDER BY COALESCE(p.updated_at, s.created_at) DESC
+      LIMIT 5000
+    `,
+    sql`
+      SELECT
+        a.id,
+        a.sheet_id as "sheetId",
+        s.title as "sheetTitle",
+        s.page_label as "pageLabel",
+        a.question_number as "questionNumber",
+        a.selected_answer as "selectedAnswer",
+        a.correct_answer as "correctAnswer",
+        a.mode,
+        a.created_at as "createdAt",
+        u.email as "userEmail"
+      FROM answer_attempts a
+      JOIN answer_sheets s ON s.id = a.sheet_id
+      LEFT JOIN users u ON u.id = a.user_id
+      WHERE a.is_correct = false
+      ORDER BY a.created_at DESC, a.id DESC
+      LIMIT 100
+    `,
+  ]);
+
+  type QuestionStat = {
+    questionNumber: number;
+    correctAnswer: string;
+    total: number;
+    correct: number;
+    wrong: number;
+    wrongChoices: Record<string, number>;
+  };
+
+  type SheetStat = {
+    sheetId: number;
+    title: string;
+    pageLabel: string | null;
+    purpose: string;
+    ownerEmail: string | null;
+    participantCount: number;
+    gradedCount: number;
+    totalAnswered: number;
+    correctCount: number;
+    wrongCount: number;
+    answerRate: number;
+    topWrongQuestions: Array<{
+      questionNumber: number;
+      correctAnswer: string;
+      wrong: number;
+      total: number;
+      wrongChoices: Array<{ answer: string; count: number }>;
+    }>;
+  };
+
+  const sheetStats = new Map<number, SheetStat & { questionMap: Map<number, QuestionStat>; learners: Set<string> }>();
+
+  for (const row of progressRows) {
+    const sheetId = Number(row.sheetId);
+    const answers = parseStoredAnswers(row.answers);
+    let stat = sheetStats.get(sheetId);
+
+    if (!stat) {
+      stat = {
+        sheetId,
+        title: String(row.title ?? ""),
+        pageLabel: row.pageLabel ? String(row.pageLabel) : null,
+        purpose: String(row.purpose ?? "workbook"),
+        ownerEmail: row.ownerEmail ? String(row.ownerEmail) : null,
+        participantCount: 0,
+        gradedCount: 0,
+        totalAnswered: 0,
+        correctCount: 0,
+        wrongCount: 0,
+        answerRate: 0,
+        topWrongQuestions: [],
+        questionMap: new Map(),
+        learners: new Set(),
+      };
+
+      for (const answer of answers) {
+        stat.questionMap.set(Number(answer.number), {
+          questionNumber: Number(answer.number),
+          correctAnswer: answer.answer,
+          total: 0,
+          correct: 0,
+          wrong: 0,
+          wrongChoices: {},
+        });
+      }
+      sheetStats.set(sheetId, stat);
+    }
+
+    if (!row.learnerUserId) {
+      continue;
+    }
+
+    const learnerId = String(row.learnerUserId);
+    if (!stat.learners.has(learnerId)) {
+      stat.learners.add(learnerId);
+      stat.participantCount += 1;
+    }
+    if (row.isGraded) {
+      stat.gradedCount += 1;
+    }
+
+    const userAnswers = parseUserAnswers(row.userAnswers);
+    for (const answer of answers) {
+      const selected = String(userAnswers[String(answer.number)] ?? userAnswers[answer.number] ?? "").trim();
+      if (!selected) continue;
+
+      const question = stat.questionMap.get(Number(answer.number));
+      if (!question) continue;
+
+      stat.totalAnswered += 1;
+      question.total += 1;
+      if (selected === answer.answer.trim()) {
+        stat.correctCount += 1;
+        question.correct += 1;
+      } else {
+        stat.wrongCount += 1;
+        question.wrong += 1;
+        question.wrongChoices[selected] = (question.wrongChoices[selected] ?? 0) + 1;
+      }
+    }
+  }
+
+  const sheets = Array.from(sheetStats.values())
+    .map((stat) => {
+      const answerRate = stat.totalAnswered > 0 ? Math.round((stat.correctCount / stat.totalAnswered) * 100) : 0;
+      return {
+        sheetId: stat.sheetId,
+        title: stat.title,
+        pageLabel: stat.pageLabel,
+        purpose: stat.purpose,
+        ownerEmail: stat.ownerEmail,
+        participantCount: stat.participantCount,
+        gradedCount: stat.gradedCount,
+        totalAnswered: stat.totalAnswered,
+        correctCount: stat.correctCount,
+        wrongCount: stat.wrongCount,
+        answerRate,
+        topWrongQuestions: Array.from(stat.questionMap.values())
+          .filter((question) => question.wrong > 0)
+          .sort((left, right) => right.wrong - left.wrong || left.questionNumber - right.questionNumber)
+          .slice(0, 6)
+          .map((question) => ({
+            questionNumber: question.questionNumber,
+            correctAnswer: question.correctAnswer,
+            wrong: question.wrong,
+            total: question.total,
+            wrongChoices: Object.entries(question.wrongChoices)
+              .map(([answer, count]) => ({ answer, count }))
+              .sort((left, right) => right.count - left.count || left.answer.localeCompare(right.answer)),
+          })),
+      };
+    })
+    .sort((left, right) => right.totalAnswered - left.totalAnswered || right.wrongCount - left.wrongCount)
+    .slice(0, 80);
+
+  return {
+    totals: {
+      userCount: Number(totals[0]?.userCount ?? 0),
+      sheetCount: Number(totals[0]?.sheetCount ?? 0),
+      progressCount: Number(totals[0]?.progressCount ?? 0),
+      attemptCount: Number(totals[0]?.attemptCount ?? 0),
+      wrongAttemptCount: Number(totals[0]?.wrongAttemptCount ?? 0),
+    },
+    sheets,
+    recentWrongAttempts,
   };
 }
 

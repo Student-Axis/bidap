@@ -1,0 +1,311 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { onAuthStateChanged, User } from "firebase/auth";
+import { auth } from "@/lib/firebase";
+import { getAdminLearningAnalytics, getAdminStatus } from "@/app/actions";
+
+type WrongChoice = {
+  answer: string;
+  count: number;
+};
+
+type WrongQuestion = {
+  questionNumber: number;
+  correctAnswer: string;
+  wrong: number;
+  total: number;
+  wrongChoices: WrongChoice[];
+};
+
+type SheetStat = {
+  sheetId: number;
+  title: string;
+  pageLabel?: string | null;
+  purpose: string;
+  ownerEmail?: string | null;
+  participantCount: number;
+  gradedCount: number;
+  totalAnswered: number;
+  correctCount: number;
+  wrongCount: number;
+  answerRate: number;
+  topWrongQuestions: WrongQuestion[];
+};
+
+type RecentWrongAttempt = {
+  id: number;
+  sheetId: number;
+  sheetTitle: string;
+  pageLabel?: string | null;
+  questionNumber: number;
+  selectedAnswer: string;
+  correctAnswer: string;
+  mode: string;
+  createdAt: string;
+  userEmail?: string | null;
+};
+
+type Analytics = {
+  totals: {
+    userCount: number;
+    sheetCount: number;
+    progressCount: number;
+    attemptCount: number;
+    wrongAttemptCount: number;
+  };
+  sheets: SheetStat[];
+  recentWrongAttempts: RecentWrongAttempt[];
+};
+
+function getPurposeLabel(purpose?: string) {
+  if (purpose === "mock") return "모의고사";
+  if (purpose === "exam") return "시험지";
+  return "문제집";
+}
+
+function getModeLabel(mode?: string) {
+  if (mode === "mock") return "모의고사";
+  if (mode === "exam") return "시험지";
+  if (mode === "room_exam") return "같이 시험";
+  return "문제집";
+}
+
+export default function AdminAnalyticsPage() {
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+
+  const loadAnalytics = useCallback(async (email: string | null | undefined) => {
+    setLoading(true);
+    try {
+      const status = await getAdminStatus(email ?? null);
+      setIsAdmin(status.isAdmin);
+      if (!status.isAdmin) {
+        setAnalytics(null);
+        return;
+      }
+
+      const data = await getAdminLearningAnalytics(email ?? null);
+      setAnalytics(data as Analytics);
+    } catch (error) {
+      console.error(error);
+      setIsAdmin(false);
+      setAnalytics(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (!currentUser) {
+        router.push("/login");
+        return;
+      }
+      void loadAnalytics(currentUser.email);
+    });
+
+    return () => unsubscribe();
+  }, [loadAnalytics, router]);
+
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f7f8f4] px-4 text-[#17201b]">
+        <p className="border border-[#cfd7cc] bg-white px-5 py-4 text-sm font-black">학습 통계 불러오는 중...</p>
+      </main>
+    );
+  }
+
+  if (!isAdmin) {
+    return (
+      <main className="min-h-screen bg-[#f7f8f4] px-3 py-3 text-[#17201b] sm:px-5 sm:py-5">
+        <section className="mx-auto max-w-3xl border border-[#cfd7cc] bg-white p-4 sm:p-6">
+          <h1 className="text-lg font-black">관리자 권한 없음</h1>
+          <p className="mt-3 text-sm font-semibold leading-6 text-[#566158]">
+            학습 통계는 admins 테이블에 등록된 관리자만 볼 수 있습니다.
+          </p>
+          <button
+            type="button"
+            onClick={() => router.push("/")}
+            className="mt-5 h-12 w-full border border-[#214832] bg-[#214832] px-4 text-sm font-black text-white sm:w-auto"
+          >
+            대시보드로 이동
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
+      <header className="border-b border-[#d9ded4] bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-5">
+          <div className="min-w-0">
+            <h1 className="text-lg font-black">학습 통계</h1>
+            <p className="mt-0.5 truncate text-xs font-semibold text-[#667067]">{user?.email}</p>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => void loadAnalytics(user?.email)}
+              className="h-11 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832] hover:bg-[#dff3e2] sm:h-10"
+            >
+              새로고침
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/admin")}
+              className="h-11 border border-[#cfd7cc] bg-white px-3 text-xs font-bold text-[#566158] hover:bg-[#f1f4ef] sm:h-10"
+            >
+              관리자
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <section className="mx-auto grid max-w-7xl gap-3 px-3 py-3 sm:px-5 sm:py-4">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+          {[
+            ["사용자", analytics?.totals.userCount ?? 0],
+            ["정답지", analytics?.totals.sheetCount ?? 0],
+            ["풀이 기록", analytics?.totals.progressCount ?? 0],
+            ["문제집 시도", analytics?.totals.attemptCount ?? 0],
+            ["오답 시도", analytics?.totals.wrongAttemptCount ?? 0],
+          ].map(([label, value]) => (
+            <div key={label} className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
+              <span className="block text-[11px] font-black text-[#667067]">{label}</span>
+              <strong className="mt-2 block text-2xl font-black">{value}</strong>
+            </div>
+          ))}
+        </div>
+
+        <section className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-black">정답지별 정답률</h2>
+              <p className="mt-1 text-xs font-semibold text-[#667067]">
+                저장된 풀이 기록 기준으로 정답률과 많이 틀린 문항을 계산합니다.
+              </p>
+            </div>
+            <span className="shrink-0 text-xs font-black text-[#214832]">{analytics?.sheets.length ?? 0}</span>
+          </div>
+
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            {(analytics?.sheets ?? []).length === 0 ? (
+              <p className="border border-dashed border-[#cfd7cc] bg-[#fbfcfa] p-5 text-center text-xs font-bold text-[#667067] lg:col-span-2">
+                아직 분석할 풀이 기록이 없습니다.
+              </p>
+            ) : (
+              analytics?.sheets.map((sheet) => (
+                <article key={sheet.sheetId} className="border border-[#dfe4dc] bg-[#fbfcfa] p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <h3 className="truncate text-sm font-black text-[#101612]">{sheet.title}</h3>
+                        <span className="border border-[#cfd7cc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
+                          {getPurposeLabel(sheet.purpose)}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-xs font-semibold text-[#667067]">
+                        {sheet.pageLabel || "과목 미입력"} · 소유자 {sheet.ownerEmail || "익명"}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-xl font-black text-[#214832]">{sheet.answerRate}%</p>
+                      <p className="text-[10px] font-bold text-[#667067]">정답률</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+                    <div className="border border-[#dfe4dc] bg-white p-2">
+                      <p className="text-sm font-black">{sheet.participantCount}</p>
+                      <p className="mt-0.5 text-[10px] font-bold text-[#667067]">풀이자</p>
+                    </div>
+                    <div className="border border-[#dfe4dc] bg-white p-2">
+                      <p className="text-sm font-black">{sheet.totalAnswered}</p>
+                      <p className="mt-0.5 text-[10px] font-bold text-[#667067]">응답</p>
+                    </div>
+                    <div className="border border-[#dfe4dc] bg-white p-2">
+                      <p className="text-sm font-black text-emerald-700">{sheet.correctCount}</p>
+                      <p className="mt-0.5 text-[10px] font-bold text-[#667067]">정답</p>
+                    </div>
+                    <div className="border border-[#dfe4dc] bg-white p-2">
+                      <p className="text-sm font-black text-rose-600">{sheet.wrongCount}</p>
+                      <p className="mt-0.5 text-[10px] font-bold text-[#667067]">오답</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-3">
+                    <p className="text-xs font-black text-[#566158]">많이 틀린 문항</p>
+                    {sheet.topWrongQuestions.length === 0 ? (
+                      <p className="mt-2 text-xs font-bold text-[#8a948c]">기록된 오답 문항이 없습니다.</p>
+                    ) : (
+                      <div className="mt-2 grid gap-2">
+                        {sheet.topWrongQuestions.map((question) => (
+                          <div key={question.questionNumber} className="border border-[#dfe4dc] bg-white p-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-black text-[#101612]">{question.questionNumber}번</p>
+                              <p className="text-[11px] font-bold text-rose-600">
+                                오답 {question.wrong} / 응답 {question.total}
+                              </p>
+                            </div>
+                            <p className="mt-1 text-[11px] font-semibold text-[#667067]">
+                              정답 {question.correctAnswer} · 오답 선택{" "}
+                              {question.wrongChoices.map((choice) => `${choice.answer}(${choice.count})`).join(", ")}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+        </section>
+
+        <section className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-black">최근 오답 선택</h2>
+              <p className="mt-1 text-xs font-semibold text-[#667067]">문제집에서 채점 버튼을 눌렀을 때 남은 오답 기록입니다.</p>
+            </div>
+            <span className="shrink-0 text-xs font-black text-[#214832]">{analytics?.recentWrongAttempts.length ?? 0}</span>
+          </div>
+
+          <div className="mt-4 divide-y divide-[#edf0ec] border border-[#dfe4dc]">
+            {(analytics?.recentWrongAttempts ?? []).length === 0 ? (
+              <p className="p-5 text-center text-xs font-bold text-[#667067]">최근 오답 기록이 없습니다.</p>
+            ) : (
+              analytics?.recentWrongAttempts.map((attempt) => (
+                <div key={attempt.id} className="grid gap-2 bg-white p-3 sm:grid-cols-[1fr_auto] sm:items-center">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-black text-[#101612]">
+                      {attempt.sheetTitle} · {attempt.questionNumber}번
+                    </p>
+                    <p className="mt-1 text-xs font-semibold text-[#667067]">
+                      {attempt.pageLabel || "과목 미입력"} · {getModeLabel(attempt.mode)} · 사용자 {attempt.userEmail || "익명 사용자"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-black">
+                    <span className="border border-rose-200 bg-rose-50 px-2 py-1 text-rose-700">
+                      선택 {attempt.selectedAnswer}
+                    </span>
+                    <span className="border border-emerald-200 bg-emerald-50 px-2 py-1 text-emerald-700">
+                      정답 {attempt.correctAnswer}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </section>
+    </main>
+  );
+}

@@ -4,7 +4,22 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { getUserSheets, deleteAnswerSheet, shareAnswerSheet, unshareAnswerSheet, getAdminStatus, getUserProfile } from "@/app/actions";
+import { Loader2, Pencil, QrCode, Share2, Trash2, Unlink, X } from "lucide-react";
+import { APP_VERSION_LABEL } from "@/lib/version";
+import {
+  getUserSheets,
+  getUserSheetGroups,
+  createAnswerSheetGroup,
+  updateAnswerSheetGroup,
+  deleteAnswerSheetGroup,
+  shareAnswerSheet,
+  unshareAnswerSheet,
+  shareAnswerSheetGroup,
+  unshareAnswerSheetGroup,
+  deleteAnswerSheet,
+  getAdminStatus,
+  getUserProfile,
+} from "@/app/actions";
 
 const SHEET_CACHE_PREFIX = "bidap:sheets:";
 
@@ -38,6 +53,16 @@ type ScanResult = {
   purpose?: SheetPurpose;
   mockSubject?: string | null;
   warnings?: string[];
+  isShared?: boolean;
+  shareToken?: string | null;
+  shareBlocked?: boolean;
+  importedFromShare?: boolean;
+};
+
+type AnswerSheetGroup = {
+  id: number;
+  name: string;
+  sheets: ScanResult[];
   isShared?: boolean;
   shareToken?: string | null;
   shareBlocked?: boolean;
@@ -98,29 +123,23 @@ export default function DashboardPage() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [mySheets, setMySheets] = useState<ScanResult[]>([]);
+  const [sheetGroups, setSheetGroups] = useState<AnswerSheetGroup[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loadingSheets, setLoadingSheets] = useState(false);
   const [deletingSheetId, setDeletingSheetId] = useState<number | null>(null);
+  const [deletingGroupId, setDeletingGroupId] = useState<number | null>(null);
   const [sharingSheetId, setSharingSheetId] = useState<number | null>(null);
-  const [shareDialog, setShareDialog] = useState<{ sheetId: number; title: string; url: string } | null>(null);
+  const [sharingGroupId, setSharingGroupId] = useState<number | null>(null);
+  const [shareDialog, setShareDialog] = useState<{ title: string; url: string } | null>(null);
+  const [groupEditor, setGroupEditor] = useState<{ mode: "create" | "edit"; group?: AnswerSheetGroup } | null>(null);
+  const [groupName, setGroupName] = useState("");
+  const [selectedGroupSheetIds, setSelectedGroupSheetIds] = useState<number[]>([]);
+  const [groupSheetSearch, setGroupSheetSearch] = useState("");
+  const [savingGroup, setSavingGroup] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
-
-  const dashboardCounts = useMemo(() => {
-    const ownSheets = mySheets.filter((sheet) => !sheet.importedFromShare);
-
-    return {
-      all: mySheets.length,
-      active: ownSheets.filter((sheet) => getBucket(sheet) === "active").length,
-      wrong: ownSheets.filter((sheet) => getBucket(sheet) === "wrong").length,
-      new: ownSheets.filter((sheet) => getBucket(sheet) === "new").length,
-      done: ownSheets.filter((sheet) => getBucket(sheet) === "done").length,
-      sharedMine: mySheets.filter((sheet) => sheet.isShared && !sheet.importedFromShare).length,
-      sharedReceived: mySheets.filter((sheet) => sheet.importedFromShare).length,
-    };
-  }, [mySheets]);
 
   const filteredSheets = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -165,18 +184,67 @@ export default function DashboardPage() {
     });
   }, [mySheets, purposeFilter, searchQuery, statusFilter]);
 
-  const groupedSheets = useMemo(() => {
-    const ownSheets = filteredSheets.filter((sheet) => !sheet.importedFromShare);
+  const filteredSheetIdSet = useMemo(() => new Set(filteredSheets.map((sheet) => sheet.id).filter(Boolean)), [filteredSheets]);
 
-    return {
-      sharedMine: filteredSheets.filter((sheet) => sheet.isShared && !sheet.importedFromShare),
-      sharedReceived: filteredSheets.filter((sheet) => sheet.importedFromShare),
-      active: ownSheets.filter((sheet) => getBucket(sheet) === "active"),
-      wrong: ownSheets.filter((sheet) => getBucket(sheet) === "wrong"),
-      new: ownSheets.filter((sheet) => getBucket(sheet) === "new"),
-      done: ownSheets.filter((sheet) => getBucket(sheet) === "done"),
-    };
-  }, [filteredSheets]);
+  const filteredGroups = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return sheetGroups.filter((group) => {
+      const groupSheets = group.sheets ?? [];
+      const purposeMatch =
+        purposeFilter === "all" || groupSheets.some((sheet) => (sheet.purpose ?? "workbook") === purposeFilter);
+      const statusMatch =
+        statusFilter === "all" ||
+        (statusFilter === "sharedMine" && Boolean(group.isShared && !group.importedFromShare)) ||
+        (statusFilter === "sharedReceived" && Boolean(group.importedFromShare)) ||
+        (statusFilter !== "sharedMine" &&
+          statusFilter !== "sharedReceived" &&
+          groupSheets.some((sheet) => !sheet.importedFromShare && getBucket(sheet) === statusFilter));
+      const searchableText = [
+        group.name,
+        group.isShared ? "공유중 그룹 QR 링크" : "",
+        group.importedFromShare ? "공유 받은 그룹" : "",
+        ...groupSheets.flatMap((sheet) => [sheet.title, sheet.pageLabel, getPurposeLabel(sheet.purpose)]),
+      ]
+        .join(" ")
+        .toLowerCase();
+      const queryMatch =
+        query === "" ||
+        searchableText.includes(query) ||
+        groupSheets.some((sheet) => sheet.id !== undefined && filteredSheetIdSet.has(sheet.id));
+
+      return purposeMatch && statusMatch && queryMatch;
+    });
+  }, [filteredSheetIdSet, purposeFilter, searchQuery, sheetGroups, statusFilter]);
+
+  const groupSheetCandidates = useMemo(() => {
+    const query = groupSheetSearch.trim().toLowerCase();
+    if (!query) return mySheets;
+
+    return mySheets.filter((sheet) => {
+      const purpose = sheet.purpose ?? "workbook";
+      const searchableText = [
+        sheet.title,
+        sheet.pageLabel,
+        getPurposeLabel(purpose),
+        purpose,
+        `${sheet.answers.length}문항`,
+        sheet.isShared ? "공유중 내가 공유한 정답지" : "",
+        sheet.importedFromShare ? "공유받음 공유 받은 정답지" : "",
+        ...(sheet.warnings ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      return searchableText.includes(query);
+    });
+  }, [groupSheetSearch, mySheets]);
+
+  const visibleGroupSheetIds = useMemo(
+    () => groupSheetCandidates.map((sheet) => sheet.id).filter((id): id is number => id !== undefined),
+    [groupSheetCandidates],
+  );
+  const allVisibleGroupSheetsSelected =
+    visibleGroupSheetIds.length > 0 && visibleGroupSheetIds.every((id) => selectedGroupSheetIds.includes(id));
 
   const loadUserSheets = useCallback(async (uid: string, useCache = true) => {
     let hydratedFromCache = false;
@@ -209,6 +277,15 @@ export default function DashboardPage() {
     }
   }, []);
 
+  const loadUserGroups = useCallback(async (uid: string) => {
+    try {
+      const data = await getUserSheetGroups(uid);
+      setSheetGroups(data as AnswerSheetGroup[]);
+    } catch (error) {
+      console.error(error);
+    }
+  }, []);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (!currentUser) {
@@ -221,6 +298,7 @@ export default function DashboardPage() {
         setLoading(false);
         void Promise.all([
           loadUserSheets(currentUser.uid),
+          loadUserGroups(currentUser.uid),
           getUserProfile(currentUser.uid, currentUser.email)
             .then((userProfile) => setProfile(userProfile as UserProfile))
             .catch((error) => {
@@ -237,7 +315,7 @@ export default function DashboardPage() {
       }
     });
     return () => unsubscribe();
-  }, [router, loadUserSheets]);
+  }, [router, loadUserGroups, loadUserSheets]);
 
   const handleDelete = async (sheetId: number, event: React.MouseEvent) => {
     event.stopPropagation();
@@ -255,12 +333,129 @@ export default function DashboardPage() {
         return next;
       });
       void loadUserSheets(user.uid);
+      void loadUserGroups(user.uid);
     } catch (e) {
       console.error(e);
       alert(e instanceof Error ? e.message : "삭제 과정에서 오류가 발생했습니다.");
     } finally {
       setDeletingSheetId(null);
     }
+  };
+
+  const openGroupEditor = (group?: AnswerSheetGroup) => {
+    setGroupEditor(group ? { mode: "edit", group } : { mode: "create" });
+    setGroupName(group?.name ?? "");
+    setSelectedGroupSheetIds((group?.sheets ?? []).map((sheet) => sheet.id).filter((id): id is number => id !== undefined));
+    setGroupSheetSearch("");
+  };
+
+  const closeGroupEditor = () => {
+    setGroupEditor(null);
+    setGroupSheetSearch("");
+  };
+
+  const toggleGroupSheet = (sheetId: number) => {
+    setSelectedGroupSheetIds((prev) =>
+      prev.includes(sheetId) ? prev.filter((id) => id !== sheetId) : [...prev, sheetId],
+    );
+  };
+
+  const toggleVisibleGroupSheets = () => {
+    if (visibleGroupSheetIds.length === 0) return;
+
+    setSelectedGroupSheetIds((prev) => {
+      const visibleSet = new Set(visibleGroupSheetIds);
+      const allVisibleSelected = visibleGroupSheetIds.every((id) => prev.includes(id));
+      if (allVisibleSelected) {
+        return prev.filter((id) => !visibleSet.has(id));
+      }
+      return Array.from(new Set([...prev, ...visibleGroupSheetIds]));
+    });
+  };
+
+  const handleSaveGroup = async () => {
+    if (!user || savingGroup) return;
+    setSavingGroup(true);
+    try {
+      if (groupEditor?.mode === "edit" && groupEditor.group) {
+        await updateAnswerSheetGroup(groupEditor.group.id, user.uid, groupName, selectedGroupSheetIds);
+      } else {
+        await createAnswerSheetGroup(user.uid, groupName, selectedGroupSheetIds);
+      }
+      await loadUserGroups(user.uid);
+      setGroupEditor(null);
+      setGroupName("");
+      setSelectedGroupSheetIds([]);
+      setGroupSheetSearch("");
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "그룹 저장 중 오류가 발생했습니다.");
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const handleDeleteGroup = async (group: AnswerSheetGroup, event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!user || !confirm(`"${group.name}" 그룹을 삭제할까요? 정답지는 삭제되지 않습니다.`)) return;
+    setDeletingGroupId(group.id);
+    try {
+      await deleteAnswerSheetGroup(group.id, user.uid);
+      setSheetGroups((prev) => prev.filter((item) => item.id !== group.id));
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "그룹 삭제 중 오류가 발생했습니다.");
+    } finally {
+      setDeletingGroupId(null);
+    }
+  };
+
+  const handleShareGroup = async (group: AnswerSheetGroup, event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!user || sharingGroupId) return;
+
+    if (group.importedFromShare) {
+      alert("공유에서 가져온 그룹은 다시 공유할 수 없습니다.");
+      return;
+    }
+
+    if (group.isShared) {
+      if (!confirm("이 그룹 공유를 해제할까요?")) return;
+      setSharingGroupId(group.id);
+      try {
+        await unshareAnswerSheetGroup(group.id, user.uid);
+        setSheetGroups((prev) => prev.map((item) => (item.id === group.id ? { ...item, isShared: false } : item)));
+      } catch (error) {
+        console.error(error);
+        alert(error instanceof Error ? error.message : "그룹 공유 해제 중 오류가 발생했습니다.");
+      } finally {
+        setSharingGroupId(null);
+      }
+      return;
+    }
+
+    setSharingGroupId(group.id);
+    try {
+      const result = await shareAnswerSheetGroup(group.id, user.uid);
+      const shareToken = String(result.shareToken);
+      const shareUrl = `${window.location.origin}/shared/group/${shareToken}`;
+      setSheetGroups((prev) =>
+        prev.map((item) => (item.id === group.id ? { ...item, isShared: true, shareToken } : item)),
+      );
+      await navigator.clipboard?.writeText(shareUrl);
+      setShareDialog({ title: group.name, url: shareUrl });
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "그룹 공유 처리 중 오류가 발생했습니다.");
+    } finally {
+      setSharingGroupId(null);
+    }
+  };
+
+  const handleOpenGroupQr = (group: AnswerSheetGroup, event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!group.shareToken) return;
+    setShareDialog({ title: group.name, url: `${window.location.origin}/shared/group/${group.shareToken}` });
   };
 
   const handleShare = async (sheet: ScanResult, event: React.MouseEvent) => {
@@ -305,7 +500,7 @@ export default function DashboardPage() {
         return next;
       });
       await navigator.clipboard?.writeText(shareUrl);
-      setShareDialog({ sheetId: sheet.id, title: sheet.title, url: shareUrl });
+      setShareDialog({ title: sheet.title, url: shareUrl });
     } catch (error) {
       console.error(error);
       alert(error instanceof Error ? error.message : "공유 처리 중 오류가 발생했습니다.");
@@ -334,105 +529,192 @@ export default function DashboardPage() {
         onClick={() => router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
         className="cursor-pointer border-b border-[#edf0ec] px-3 py-3.5 transition last:border-b-0 hover:bg-[#fbfcfa] group"
       >
-        <div className="flex min-w-0 items-start justify-between gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
           <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <p className="min-w-0 truncate text-sm font-black text-[#101612] group-hover:text-[#214832]">
-                {sheet.title}
-              </p>
-              <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
-                {getPurposeLabel(sheet.purpose)}
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <p className="min-w-0 truncate text-sm font-black text-[#101612] group-hover:text-[#214832]">
+                    {sheet.title}
+                  </p>
+                  <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
+                    {getPurposeLabel(sheet.purpose)}
+                  </span>
+                  {sheet.importedFromShare && (
+                    <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
+                      가져온 답지
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
+                  {sheet.pageLabel || "과목 미입력"} · {answeredCount}/{totalCount}문항
+                </p>
+              </div>
+              <span className="shrink-0 border border-[#dfe4dc] bg-white px-2 py-1 text-center text-[11px] font-black text-[#214832]">
+                {bucketLabel}
               </span>
-              {sheet.importedFromShare && (
-                <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
-                  가져온 답지
-                </span>
-              )}
             </div>
-            <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
-              {sheet.pageLabel || "과목 미입력"} · {answeredCount}/{totalCount}문항
-            </p>
-          </div>
-          <span className="shrink-0 border border-[#dfe4dc] bg-white px-2 py-1 text-center text-[11px] font-black text-[#214832]">
-            {bucketLabel}
-          </span>
-        </div>
 
-        <div className="mt-2 grid grid-cols-[minmax(0,1fr)_34px] items-center gap-2">
-          <div className="h-1.5 overflow-hidden bg-[#e5e9e2]">
-            <div className="h-full bg-[#214832]" style={{ width: `${progressRate}%` }} />
+            <div className="mt-2 grid grid-cols-[minmax(0,1fr)_22px] items-center gap-1.5">
+              <div className="h-1.5 overflow-hidden bg-[#e5e9e2]">
+                <div className="h-full bg-[#214832]" style={{ width: `${progressRate}%` }} />
+              </div>
+              <p className="text-right text-[6px] font-bold leading-none text-[#667067]">{progressRate}%</p>
+            </div>
           </div>
-          <p className="text-right text-[10px] font-bold text-[#667067]">{progressRate}%</p>
-        </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-2 min-[420px]:grid-cols-4">
-          <button
-            type="button"
-            onClick={(event) => void handleShare(sheet, event)}
-            disabled={sharingSheetId === sheet.id || sheet.shareBlocked || sheet.importedFromShare}
-            className="h-11 border border-[#214832] bg-white px-2 text-xs font-bold text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:text-[11px]"
-          >
-            {sharingSheetId === sheet.id ? "처리" : sheet.importedFromShare ? "공유불가" : sheet.isShared ? "공유 해제" : "공유"}
-          </button>
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`);
-            }}
-            className="h-11 border border-[#214832] bg-[#eef6e9] px-2 text-xs font-bold text-[#214832] hover:bg-[#dff3e2] cursor-pointer md:h-8 md:text-[11px]"
-          >
-            열기
-          </button>
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              router.push(`/edit/${sheet.id}`);
-            }}
-            className="h-11 border border-[#cfd7cc] bg-[#f8fafc] px-2 text-xs font-bold text-[#1e293b] hover:bg-white cursor-pointer md:h-8 md:text-[11px]"
-          >
-            수정
-          </button>
-          <button
-            type="button"
-            onClick={(event) => {
-              if (sheet.id !== undefined) {
-                void handleDelete(sheet.id, event);
+          <div className="flex shrink-0 items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={(event) => void handleShare(sheet, event)}
+              disabled={sharingSheetId === sheet.id || sheet.shareBlocked || sheet.importedFromShare}
+              aria-label={
+                sheet.importedFromShare
+                  ? `${sheet.title} 공유 불가`
+                  : sheet.isShared
+                    ? `${sheet.title} 공유 해제`
+                    : `${sheet.title} 공유`
               }
-            }}
-            aria-label={`${sheet.title} 삭제`}
-            disabled={deletingSheetId === sheet.id}
-            className="h-11 px-2 text-xs font-bold text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:text-[11px]"
-          >
-            {deletingSheetId === sheet.id ? "삭제 중" : "삭제"}
-          </button>
+              title={sheet.importedFromShare ? "공유불가" : sheet.isShared ? "공유 해제" : "공유"}
+              className="flex h-10 w-10 items-center justify-center border border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+            >
+              {sharingSheetId === sheet.id ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : sheet.importedFromShare ? (
+                <X size={16} />
+              ) : sheet.isShared ? (
+                <Unlink size={16} />
+              ) : (
+                <Share2 size={16} />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                router.push(`/edit/${sheet.id}`);
+              }}
+              aria-label={`${sheet.title} 수정`}
+              title="수정"
+              className="flex h-10 w-10 items-center justify-center border border-[#cfd7cc] bg-[#f8fafc] text-[#1e293b] hover:bg-white cursor-pointer md:h-8 md:w-8"
+            >
+              <Pencil size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (sheet.id !== undefined) {
+                  void handleDelete(sheet.id, event);
+                }
+              }}
+              aria-label={`${sheet.title} 삭제`}
+              title="삭제"
+              disabled={deletingSheetId === sheet.id}
+              className="flex h-10 w-10 items-center justify-center text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+            >
+              {deletingSheetId === sheet.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+            </button>
+          </div>
         </div>
       </div>
     );
   };
 
-  const renderSheetSection = (
-    title: string,
-    description: string,
-    sheets: ScanResult[],
-    sectionKey?: string,
-  ) => (
-    <section key={sectionKey ?? title} className="border border-[#dfe4dc] bg-white">
-      <div className="flex items-center justify-between border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-2">
-        <div className="min-w-0">
-          <h3 className="text-sm font-black text-[#101612]">{title}</h3>
-          <p className="mt-0.5 truncate text-[11px] font-semibold text-[#667067]">{description}</p>
+  const renderGroupRow = (group: AnswerSheetGroup) => {
+    const canShare = !group.importedFromShare && !group.sheets.some((sheet) => sheet.importedFromShare);
+
+    return (
+      <div key={`group-${group.id}`} className="border-b border-[#edf0ec] px-3 py-3.5 last:border-b-0">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <h4 className="truncate text-sm font-black text-[#101612]">{group.name}</h4>
+                  <span className="shrink-0 border border-[#214832] bg-[#eef6e9] px-1.5 py-0.5 text-[10px] font-black text-[#214832]">
+                    그룹
+                  </span>
+                  <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
+                    {group.sheets.length}개
+                  </span>
+                  {group.importedFromShare && (
+                    <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
+                      공유 받은 그룹
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
+                  {group.sheets.map((sheet) => sheet.title).join(" · ") || "정답지 없음"}
+                </p>
+              </div>
+              {group.isShared && (
+                <span className="shrink-0 border border-[#214832] bg-[#eef6e9] px-2 py-1 text-[10px] font-black text-[#214832]">
+                  공유중
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end gap-1.5">
+            {group.isShared ? (
+              <>
+                <button
+                  type="button"
+                  onClick={(event) => handleOpenGroupQr(group, event)}
+                  aria-label={`${group.name} QR 보기`}
+                  title="QR"
+                  className="flex h-10 w-10 items-center justify-center border border-[#214832] bg-[#eef6e9] text-[#214832] hover:bg-[#dff3e2] cursor-pointer md:h-8 md:w-8"
+                >
+                  <QrCode size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => void handleShareGroup(group, event)}
+                  disabled={sharingGroupId === group.id}
+                  aria-label={`${group.name} 공유 해제`}
+                  title="공유 해제"
+                  className="flex h-10 w-10 items-center justify-center border border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+                >
+                  {sharingGroupId === group.id ? <Loader2 size={16} className="animate-spin" /> : <Unlink size={16} />}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={(event) => void handleShareGroup(group, event)}
+                disabled={sharingGroupId === group.id || !canShare || group.shareBlocked}
+                aria-label={canShare ? `${group.name} 공유` : `${group.name} 공유 불가`}
+                title={canShare ? "공유" : "공유불가"}
+                className="flex h-10 w-10 items-center justify-center border border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 md:h-8 md:w-8"
+              >
+                {sharingGroupId === group.id ? <Loader2 size={16} className="animate-spin" /> : canShare ? <Share2 size={16} /> : <X size={16} />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openGroupEditor(group)}
+              aria-label={`${group.name} 수정`}
+              title="수정"
+              className="flex h-10 w-10 items-center justify-center border border-[#cfd7cc] bg-[#f8fafc] text-[#1e293b] hover:bg-white cursor-pointer md:h-8 md:w-8"
+            >
+              <Pencil size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={(event) => void handleDeleteGroup(group, event)}
+              disabled={deletingGroupId === group.id}
+              aria-label={`${group.name} 삭제`}
+              title="삭제"
+              className="flex h-10 w-10 items-center justify-center text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+            >
+              {deletingGroupId === group.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+            </button>
+          </div>
         </div>
-        <span className="text-xs font-black text-[#214832]">{sheets.length}</span>
       </div>
-      {sheets.length === 0 ? (
-        <p className="px-3 py-4 text-xs text-[#8a948c]">해당 정답지가 없습니다.</p>
-      ) : (
-        <div>{sheets.map(renderSheetRow)}</div>
-      )}
-    </section>
-  );
+    );
+  };
 
   if (loading) {
     return (
@@ -452,10 +734,17 @@ export default function DashboardPage() {
             <img src="/icon.svg" alt="비답" className="h-8 w-8 shrink-0" />
             <span className="truncate text-base font-black text-[#101612] sm:text-lg">비답 대시보드</span>
             <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">BIDAP DASHBOARD</span>
+            <button
+              type="button"
+              onClick={() => router.push("/version")}
+              className="hidden border border-[#cfd7cc] bg-white px-2 py-0.5 text-[10px] font-black text-[#566158] hover:bg-[#f8fafc] sm:inline"
+            >
+              {APP_VERSION_LABEL}
+            </button>
           </div>
           <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1.5 text-xs sm:gap-2">
             <span className="hidden max-w-[240px] truncate font-semibold text-[#566158] sm:inline">
-              {profile?.nickname || user?.email || "체험 모드 회원"}
+              {profile?.nickname || user?.email || (user?.isAnonymous ? "익명 사용자" : "체험 모드 회원")}
             </span>
             <button
               type="button"
@@ -486,45 +775,53 @@ export default function DashboardPage() {
       <section className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
         <div className="grid gap-3 sm:gap-4">
           <div className="grid gap-3">
-            <div className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div>
+            <div className="overflow-x-auto border border-[#cfd7cc] bg-white p-2 shadow-xs sm:p-3">
+              <div className="flex min-w-max items-stretch gap-2">
+                <div className="flex w-[190px] shrink-0 flex-col justify-center px-1 sm:w-[230px]">
                   <h2 className="text-base font-black text-[#101612]">새 정답지 구성</h2>
-                  <p className="mt-0.5 text-xs font-semibold text-[#566158]">
+                  <p className="mt-0.5 text-xs font-semibold text-[#566158] sm:hidden">
+                    공유 답지와 현황, 스터디 방 바로가기
+                  </p>
+                  <p className="mt-0.5 hidden text-xs font-semibold text-[#566158] sm:block">
                     OCR 또는 수동 OMR로 채점 기준 답안을 등록합니다.
                   </p>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2 lg:w-[760px] xl:grid-cols-4">
-                  <button
-                    onClick={() => router.push("/create-ocr")}
-                    className="min-h-14 border border-[#214832] bg-[#fdfefe] px-4 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer"
-                  >
-                    <span className="text-xs font-black text-[#214832]">OCR 촬영 스캔</span>
-                    <p className="mt-1 text-[11px] font-semibold text-[#526058]">사진에서 정답 번호 추출</p>
-                  </button>
+                <button
+                  onClick={() => router.push("/create-ocr")}
+                  className="hidden min-h-14 w-[170px] shrink-0 border border-[#214832] bg-[#fdfefe] px-3 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer sm:block"
+                >
+                  <span className="text-xs font-black text-[#214832]">OCR 촬영 스캔</span>
+                  <p className="mt-1 truncate text-[11px] font-semibold text-[#526058]">사진에서 정답 번호 추출</p>
+                </button>
 
-                  <button
-                    onClick={() => router.push("/create-manual")}
-                    className="min-h-14 border border-[#cfd7cc] bg-white px-4 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
-                  >
-                    <span className="text-xs font-black text-[#101612]">수동 OMR 기입</span>
-                    <p className="mt-1 text-[11px] font-semibold text-[#566158]">문제집/모의고사/시험지 생성</p>
-                  </button>
-                  <button
-                    onClick={() => router.push("/shared")}
-                    className="min-h-14 border border-[#cfd7cc] bg-white px-4 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
-                  >
-                    <span className="text-xs font-black text-[#101612]">공유 답지 찾기</span>
-                    <p className="mt-1 text-[11px] font-semibold text-[#566158]">이름 검색 · 링크 · QR</p>
-                  </button>
-                  <button
-                    onClick={() => router.push("/rooms")}
-                    className="min-h-14 border border-[#214832] bg-[#eef6e9] px-4 py-3 text-left transition hover:bg-[#dff3e2] cursor-pointer"
-                  >
-                    <span className="text-xs font-black text-[#214832]">스터디 방</span>
-                    <p className="mt-1 text-[11px] font-semibold text-[#526058]">친구 진행률 · 공통 문제</p>
-                  </button>
-                </div>
+                <button
+                  onClick={() => router.push("/create-manual")}
+                  className="hidden min-h-14 w-[170px] shrink-0 border border-[#cfd7cc] bg-white px-3 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer sm:block"
+                >
+                  <span className="text-xs font-black text-[#101612]">수동 OMR 기입</span>
+                  <p className="mt-1 truncate text-[11px] font-semibold text-[#566158]">문제집/모의고사/시험지 생성</p>
+                </button>
+                <button
+                  onClick={() => router.push("/shared")}
+                  className="min-h-14 w-[170px] shrink-0 border border-[#cfd7cc] bg-white px-3 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
+                >
+                  <span className="text-xs font-black text-[#101612]">공유 답지 찾기</span>
+                  <p className="mt-1 truncate text-[11px] font-semibold text-[#566158]">이름 검색 · 링크 · QR</p>
+                </button>
+                <button
+                  onClick={() => router.push("/progress")}
+                  className="min-h-14 w-[170px] shrink-0 border border-[#cfd7cc] bg-white px-3 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer"
+                >
+                  <span className="text-xs font-black text-[#101612]">문제집별 현황</span>
+                  <p className="mt-1 truncate text-[11px] font-semibold text-[#566158]">진행 · 오답 · 완료 확인</p>
+                </button>
+                <button
+                  onClick={() => router.push("/rooms")}
+                  className="min-h-14 w-[170px] shrink-0 border border-[#214832] bg-[#eef6e9] px-3 py-3 text-left transition hover:bg-[#dff3e2] cursor-pointer"
+                >
+                  <span className="text-xs font-black text-[#214832]">스터디 방</span>
+                  <p className="mt-1 truncate text-[11px] font-semibold text-[#526058]">친구 진행률 · 공통 문제</p>
+                </button>
               </div>
             </div>
 
@@ -539,7 +836,14 @@ export default function DashboardPage() {
                 </p>
               </div>
 
-              <div className="grid gap-2 lg:grid-cols-[260px_170px_150px]">
+              <div className="grid gap-2 lg:grid-cols-[150px_260px_170px_150px]">
+                <button
+                  type="button"
+                  onClick={() => openGroupEditor()}
+                  className="h-12 border border-[#214832] bg-[#eef6e9] px-3 text-sm font-black text-[#214832] transition hover:bg-[#dff3e2] sm:h-9 sm:text-xs"
+                >
+                  그룹 만들기
+                </button>
                 <label className="block">
                   <span className="sr-only">문제 검색</span>
                   <input
@@ -580,111 +884,156 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-              {[
-                ["all", "전체", dashboardCounts.all],
-                ["active", "풀고있는 문제", dashboardCounts.active],
-                ["wrong", "오답 남은 문제", dashboardCounts.wrong],
-                ["new", "아직 안푼 문제", dashboardCounts.new],
-                ["done", "푼 문제", dashboardCounts.done],
-              ].map(([value, label, count]) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setStatusFilter(value as StatusFilter)}
-                  className={`h-10 shrink-0 border px-3 text-xs font-black transition cursor-pointer sm:h-auto sm:py-1.5 sm:text-[11px] ${
-                    statusFilter === value
-                      ? "border-[#214832] bg-[#214832] text-white"
-                      : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
-                  }`}
-                >
-                  {label} {count}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setStatusFilter("sharedMine")}
-                className={`h-10 shrink-0 border px-3 text-xs font-black transition cursor-pointer sm:h-auto sm:py-1.5 sm:text-[11px] ${
-                  statusFilter === "sharedMine"
-                    ? "border-[#214832] bg-[#214832] text-white"
-                    : "border-[#cfd7cc] bg-[#fbfcfa] text-[#214832] hover:bg-white"
-                }`}
-              >
-                내가 공유 {dashboardCounts.sharedMine}
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter("sharedReceived")}
-                className={`h-10 shrink-0 border px-3 text-xs font-black transition cursor-pointer sm:h-auto sm:py-1.5 sm:text-[11px] ${
-                  statusFilter === "sharedReceived"
-                    ? "border-[#214832] bg-[#214832] text-white"
-                    : "border-[#cfd7cc] bg-[#fbfcfa] text-[#566158] hover:bg-white"
-                }`}
-              >
-                공유 받음 {dashboardCounts.sharedReceived}
-              </button>
-            </div>
-
-            <div className="mt-3 grid gap-3 md:max-h-[calc(100vh-285px)] md:overflow-y-auto md:pr-1 xl:grid-cols-3">
+            <div className="mt-3 md:max-h-[calc(100vh-285px)] md:overflow-y-auto md:pr-1">
               {loadingSheets ? (
-                <p className="col-span-full py-8 text-center text-xs text-[#566158]">로컬 클라이언트 통신 중...</p>
+                <p className="py-8 text-center text-xs text-[#566158]">로컬 클라이언트 통신 중...</p>
               ) : mySheets.length === 0 ? (
-                <p className="col-span-full py-12 text-center text-xs text-[#566158]">아직 정답지가 존재하지 않습니다. 상단 옵션을 통해 정답지를 제작하세요.</p>
-              ) : filteredSheets.length === 0 ? (
-                <div className="col-span-full flex min-h-[260px] items-center justify-center border border-dashed border-[#cfd7cc] bg-[#fbfcfa]">
+                <p className="py-12 text-center text-xs text-[#566158]">아직 정답지가 존재하지 않습니다. 상단 옵션을 통해 정답지를 제작하세요.</p>
+              ) : filteredSheets.length === 0 && filteredGroups.length === 0 ? (
+                <div className="flex min-h-[260px] items-center justify-center border border-dashed border-[#cfd7cc] bg-[#fbfcfa]">
                   <p className="text-xs font-bold text-[#667067]">검색/필터 조건에 맞는 정답지가 없습니다.</p>
                 </div>
               ) : (
-                <>
-                  {[
-                    {
-                      key: "sharedMine" as StatusFilter,
-                      title: "내가 공유한 정답지",
-                      description: "내 계정에서 공유 링크와 QR을 열어둔 정답지",
-                      sheets: groupedSheets.sharedMine,
-                    },
-                    {
-                      key: "sharedReceived" as StatusFilter,
-                      title: "공유 받은 정답지",
-                      description: "공유 답지 찾기에서 내 정답지로 가져온 답지",
-                      sheets: groupedSheets.sharedReceived,
-                    },
-                    {
-                      key: "active" as StatusFilter,
-                      title: "풀고있는 문제",
-                      description: "내가 만든 정답지 중 답안을 입력하다가 아직 채점 완료하지 않은 정답지",
-                      sheets: groupedSheets.active,
-                    },
-                    {
-                      key: "wrong" as StatusFilter,
-                      title: "오답 남은 문제",
-                      description: "내가 만든 정답지 중 틀린 답이 남아 다시 풀어야 하는 정답지",
-                      sheets: groupedSheets.wrong,
-                    },
-                    {
-                      key: "new" as StatusFilter,
-                      title: "아직 안푼 문제",
-                      description: "내가 만든 정답지 중 아직 답안을 입력하지 않은 정답지",
-                      sheets: groupedSheets.new,
-                    },
-                    {
-                      key: "done" as StatusFilter,
-                      title: "푼 문제",
-                      description: "내가 만든 정답지 중 채점 완료 또는 문제집 완료로 저장된 정답지",
-                      sheets: groupedSheets.done,
-                    },
-                  ]
-                    .filter((section) => statusFilter === "all" || statusFilter === section.key)
-                    .map((section) =>
-                      renderSheetSection(section.title, section.description, section.sheets, section.key),
-                    )}
-                </>
+                <div className="border border-[#dfe4dc] bg-white">
+                  {filteredGroups.map(renderGroupRow)}
+                  {filteredSheets.map(renderSheetRow)}
+                </div>
               )}
             </div>
           </div>
 
         </div>
       </section>
+      {groupEditor && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 px-3 py-0 sm:items-center sm:py-6"
+          role="dialog"
+          aria-modal="true"
+          onClick={closeGroupEditor}
+        >
+          <div
+            className="max-h-[92vh] w-full max-w-xl overflow-hidden border border-[#cfd7cc] bg-white shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#dfe4dc] p-4">
+              <div className="min-w-0">
+                <p className="text-xs font-black text-[#214832]">
+                  {groupEditor.mode === "edit" ? "정답지 그룹 수정" : "정답지 그룹 만들기"}
+                </p>
+                <h2 className="mt-1 text-lg font-black text-[#101612]">그룹 이름과 포함할 답지를 선택하세요</h2>
+              </div>
+              <button
+                type="button"
+                onClick={closeGroupEditor}
+                className="h-10 w-10 shrink-0 border border-[#cfd7cc] bg-white text-lg font-black"
+                aria-label="그룹 창 닫기"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="max-h-[calc(92vh-156px)] overflow-y-auto p-4">
+              <label className="block">
+                <span className="text-xs font-black text-[#566158]">그룹 이름</span>
+                <input
+                  value={groupName}
+                  onChange={(event) => setGroupName(event.target.value)}
+                  placeholder="예: 6월 모고 세트, 수학 오답 묶음"
+                  className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden focus:border-[#214832]"
+                />
+              </label>
+
+              <label className="mt-4 block">
+                <span className="text-xs font-black text-[#566158]">그룹에 넣을 정답지 검색</span>
+                <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+                  <input
+                    type="search"
+                    value={groupSheetSearch}
+                    onChange={(event) => setGroupSheetSearch(event.target.value)}
+                    placeholder="제목, 과목, 유형, 공유받음"
+                    className="h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-base font-bold outline-hidden placeholder:text-sm placeholder:text-[#8a948c] focus:border-[#214832]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setGroupSheetSearch("")}
+                    disabled={groupSheetSearch.trim() === ""}
+                    className="h-12 border border-[#cfd7cc] bg-white px-3 text-xs font-black text-[#566158] disabled:opacity-45"
+                  >
+                    초기화
+                  </button>
+                </div>
+              </label>
+
+              <div className="mt-4 flex items-center justify-between gap-3">
+                <p className="text-xs font-black text-[#566158]">
+                  정답지 선택 {selectedGroupSheetIds.length}개 · 표시 {groupSheetCandidates.length}개
+                </p>
+                <button
+                  type="button"
+                  onClick={toggleVisibleGroupSheets}
+                  disabled={visibleGroupSheetIds.length === 0}
+                  className="h-9 border border-[#cfd7cc] bg-white px-3 text-xs font-black text-[#214832] disabled:opacity-45"
+                >
+                  {allVisibleGroupSheetsSelected ? "표시 항목 해제" : "표시 항목 선택"}
+                </button>
+              </div>
+
+              <div className="mt-2 divide-y divide-[#edf0ec] border border-[#dfe4dc]">
+                {mySheets.length === 0 ? (
+                  <p className="p-4 text-xs font-bold text-[#667067]">먼저 정답지를 만들어 주세요.</p>
+                ) : groupSheetCandidates.length === 0 ? (
+                  <p className="p-4 text-xs font-bold text-[#667067]">검색 조건에 맞는 정답지가 없습니다.</p>
+                ) : (
+                  groupSheetCandidates.map((sheet) => {
+                    if (!sheet.id) return null;
+                    const checked = selectedGroupSheetIds.includes(sheet.id);
+                    return (
+                      <label
+                        key={sheet.id}
+                        className={`flex min-h-16 cursor-pointer items-center gap-3 px-3 py-3 ${
+                          checked ? "bg-[#eef6e9]" : "bg-white"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleGroupSheet(sheet.id!)}
+                          className="h-5 w-5 shrink-0 accent-[#214832]"
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-black text-[#101612]">{sheet.title}</span>
+                          <span className="mt-0.5 block truncate text-xs font-semibold text-[#667067]">
+                            {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
+                            {sheet.importedFromShare ? " · 공유받음" : ""}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 border-t border-[#dfe4dc] bg-white p-3">
+              <button
+                type="button"
+                onClick={closeGroupEditor}
+                className="h-12 border border-[#cfd7cc] bg-white text-sm font-black text-[#566158]"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveGroup()}
+                disabled={savingGroup}
+                className="h-12 border border-[#214832] bg-[#214832] text-sm font-black text-white disabled:cursor-wait disabled:opacity-60"
+              >
+                {savingGroup ? "저장 중" : "저장"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {shareDialog && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-3 py-6"
