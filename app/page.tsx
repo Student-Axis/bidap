@@ -777,15 +777,6 @@ export default function DashboardPage() {
           <div className="grid gap-3">
             <div className="overflow-x-auto border border-[#cfd7cc] bg-white p-2 shadow-xs sm:p-3">
               <div className="flex min-w-max items-stretch gap-2">
-                <div className="flex w-[190px] shrink-0 flex-col justify-center px-1 sm:w-[230px]">
-                  <h2 className="text-base font-black text-[#101612]">새 정답지 구성</h2>
-                  <p className="mt-0.5 text-xs font-semibold text-[#566158] sm:hidden">
-                    공유 답지와 현황, 스터디 방 바로가기
-                  </p>
-                  <p className="mt-0.5 hidden text-xs font-semibold text-[#566158] sm:block">
-                    OCR 또는 수동 OMR로 채점 기준 답안을 등록합니다.
-                  </p>
-                </div>
                 <button
                   onClick={() => router.push("/create-ocr")}
                   className="hidden min-h-14 w-[170px] shrink-0 border border-[#214832] bg-[#fdfefe] px-3 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer sm:block"
