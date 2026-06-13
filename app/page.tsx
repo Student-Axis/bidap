@@ -144,10 +144,26 @@ export default function DashboardPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
 
+  const groupedSheetIds = useMemo(() => {
+    const ids = new Set<number>();
+    sheetGroups.forEach((group) => {
+      (group.sheets ?? []).forEach((sheet) => {
+        if (sheet.id !== undefined) {
+          ids.add(sheet.id);
+        }
+      });
+    });
+    return ids;
+  }, [sheetGroups]);
+
   const filteredSheets = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
     return mySheets.filter((sheet) => {
+      if (sheet.id !== undefined && groupedSheetIds.has(sheet.id)) {
+        return false;
+      }
+
       const bucket = getBucket(sheet);
       const purpose = sheet.purpose ?? "workbook";
       const bucketLabel =
@@ -185,7 +201,7 @@ export default function DashboardPage() {
 
       return matchesSearch && matchesStatus && matchesPurpose;
     });
-  }, [mySheets, purposeFilter, searchQuery, statusFilter]);
+  }, [mySheets, purposeFilter, searchQuery, statusFilter, groupedSheetIds]);
 
   const filteredSheetIdSet = useMemo(() => new Set(filteredSheets.map((sheet) => sheet.id).filter(Boolean)), [filteredSheets]);
 
@@ -297,7 +313,6 @@ export default function DashboardPage() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (!currentUser) {
-        // 비로그인 유저는 로그인 게이트로 강제 이동시킵니다.
         setIsAdmin(false);
         setProfile(null);
         router.push("/login");
@@ -741,32 +756,13 @@ export default function DashboardPage() {
         </div>
 
         {isExpanded && (
-          <div className="mt-3 grid gap-2 border-t border-[#edf0ec] pt-3 sm:grid-cols-2">
+          <div className="mt-3 border-t border-[#edf0ec] pt-3">
             {group.sheets.length === 0 ? (
-              <p className="text-xs font-bold text-[#8a948c] sm:col-span-2">그룹에 포함된 정답지가 없습니다.</p>
+              <p className="text-xs font-bold text-[#8a948c]">그룹에 포함된 정답지가 없습니다.</p>
             ) : (
-              group.sheets.map((sheet) => (
-                <button
-                  key={`${group.id}-${sheet.id ?? sheet.title}`}
-                  type="button"
-                  onClick={() => sheet.id && router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
-                  className="min-w-0 border border-[#dfe4dc] bg-[#fbfcfa] px-3 py-2 text-left hover:border-[#214832] hover:bg-white"
-                >
-                  <div className="flex min-w-0 items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-black text-[#101612]">{sheet.title}</p>
-                      <p className="mt-0.5 truncate text-[11px] font-semibold text-[#667067]">
-                        {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
-                      </p>
-                    </div>
-                    {sheet.importedFromShare && (
-                      <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
-                        공유
-                      </span>
-                    )}
-                  </div>
-                </button>
-              ))
+              <div className="divide-y divide-[#edf0ec] border border-[#dfe4dc] bg-white">
+                {group.sheets.map((sheet) => renderSheetRow(sheet))}
+              </div>
             )}
           </div>
         )}
@@ -784,7 +780,6 @@ export default function DashboardPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
-      {/* 대시보드 헤더 */}
       <header className="border-b border-[#d9ded4] bg-white">
         <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center gap-2">
