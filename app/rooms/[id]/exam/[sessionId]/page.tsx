@@ -177,6 +177,16 @@ function getResumeIndex(answers: Record<string | number, string>, answersList: E
   return Math.min(lastAnsweredIndex + 1, answersList.length - 1);
 }
 
+function findFirstWrongAnswerIndex(
+  answers: Record<string | number, string>,
+  answersList: ExtractedAnswer[],
+) {
+  return answersList.findIndex((item) => {
+    const value = String(answers[item.number] ?? answers[String(item.number)] ?? "").trim();
+    return value !== item.answer.trim();
+  });
+}
+
 function clampIndex(index: number, answersList: ExtractedAnswer[]) {
   if (answersList.length === 0) return 0;
   return Math.min(Math.max(index, 0), answersList.length - 1);
@@ -197,13 +207,17 @@ function AnalogTimer({ elapsed, duration }: { elapsed: number; duration: number 
       <div className="absolute left-2 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-[#214832]" />
       <div className="absolute right-2 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-[#214832]" />
       <div
-        className="absolute left-1/2 top-1/2 h-[28px] w-1 origin-bottom -translate-x-1/2 -translate-y-full rounded-full bg-[#214832] sm:h-[34px]"
-        style={{ transform: `translate(-50%, -100%) rotate(${progressAngle}deg)` }}
-      />
+        className="absolute inset-0"
+        style={{ transform: `rotate(${progressAngle}deg)` }}
+      >
+        <div className="absolute left-1/2 top-1/2 h-[28px] w-1 origin-bottom -translate-x-1/2 -translate-y-full rounded-full bg-[#214832] sm:h-[34px]" />
+      </div>
       <div
-        className="absolute left-1/2 top-1/2 h-[32px] w-0.5 origin-bottom -translate-x-1/2 -translate-y-full bg-[#a8201a] sm:h-[40px]"
-        style={{ transform: `translate(-50%, -100%) rotate(${secondsAngle}deg)` }}
-      />
+        className="absolute inset-0"
+        style={{ transform: `rotate(${secondsAngle}deg)` }}
+      >
+        <div className="absolute left-1/2 top-1/2 h-[32px] w-0.5 origin-bottom -translate-x-1/2 -translate-y-full bg-[#a8201a] sm:h-[40px]" />
+      </div>
       <div className="absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#214832]" />
     </div>
   );
@@ -221,6 +235,8 @@ export default function RoomExamPage() {
   const [omrMobileIndex, setOmrMobileIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [reviewEditing, setReviewEditing] = useState(false);
+  const [omrFocusSignal, setOmrFocusSignal] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const autoFinishedRef = useRef(false);
   const userRef = useRef<User | null>(null);
@@ -416,13 +432,14 @@ export default function RoomExamPage() {
     () => detail?.participants.find((participant) => participant.userId === user?.uid),
     [detail, user?.uid],
   );
-  const answersList = detail?.sheet.answers ?? [];
+  const answersList = useMemo(() => detail?.sheet.answers ?? [], [detail?.sheet.answers]);
   const duration = Number(detail?.session.durationSeconds ?? 0);
   const elapsedOrNull = detail?.session.status === "running" ? getElapsedSeconds(detail.session.startedAtMs, now) : 0;
   const elapsed = elapsedOrNull ?? 0;
   const timerReady = detail?.session.status === "running" && (duration <= 0 || elapsedOrNull !== null);
   const remaining = duration > 0 ? Math.max(0, duration - elapsed) : elapsed;
   const finished = Boolean(me?.finishedAt) || detail?.session.status === "finished";
+  const answersLocked = finished && !reviewEditing;
   const activeSessionId = detail?.session.id ?? null;
 
   useEffect(() => {
@@ -449,6 +466,19 @@ export default function RoomExamPage() {
       writeRoomExamDraft(user.uid, sessionId, userAnswersRef.current, next);
     }
   };
+
+  const moveToFirstWrongAnswer = useCallback((answers: Record<string | number, string>, nextAnswersList = answersList) => {
+    const firstWrongIndex = findFirstWrongAnswerIndex(answers, nextAnswersList);
+    if (firstWrongIndex < 0) return;
+
+    const next = clampIndex(firstWrongIndex, nextAnswersList);
+    setOmrMobileIndex(next);
+    omrMobileIndexRef.current = next;
+    if (userRef.current) {
+      writeRoomExamDraft(userRef.current.uid, sessionId, answers, next);
+    }
+    setOmrFocusSignal((signal) => signal + 1);
+  }, [answersList, sessionId]);
 
   const handleReady = async () => {
     if (!user || !detail || saving) return;
@@ -496,12 +526,14 @@ export default function RoomExamPage() {
         await flushProgress(true);
         const refreshedDetail = await getRoomExamSession(detail.session.id, user.uid) as RoomExamDetail;
         setDetail(refreshedDetail);
+        moveToFirstWrongAnswer(userAnswersRef.current, refreshedDetail.sheet.answers);
         return true;
       }
 
       await flushProgress(true);
       const nextDetail = await finishRoomExamSession(detail.session.id, user.uid, autoExpire) as RoomExamDetail;
       setDetail(nextDetail);
+      moveToFirstWrongAnswer(userAnswersRef.current, nextDetail.sheet.answers);
       return true;
     } catch (error) {
       console.error(error);
@@ -510,7 +542,35 @@ export default function RoomExamPage() {
     } finally {
       setSaving(false);
     }
-  }, [detail, flushProgress, persistCurrentDraft, saving, user]);
+  }, [detail, flushProgress, moveToFirstWrongAnswer, persistCurrentDraft, saving, user]);
+
+  const handleOmrAction = useCallback(async () => {
+    if (!finished) {
+      await handleFinish();
+      return;
+    }
+
+    if (!reviewEditing) {
+      setReviewEditing(true);
+      moveToFirstWrongAnswer(userAnswersRef.current);
+      return;
+    }
+
+    if (!user || !detail || saving) return;
+    setSaving(true);
+    try {
+      await flushProgress(true);
+      const refreshedDetail = await getRoomExamSession(detail.session.id, user.uid) as RoomExamDetail;
+      setDetail(refreshedDetail);
+      setReviewEditing(false);
+      moveToFirstWrongAnswer(userAnswersRef.current, refreshedDetail.sheet.answers);
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "수정한 답안을 재채점하지 못했습니다.");
+    } finally {
+      setSaving(false);
+    }
+  }, [detail, finished, flushProgress, handleFinish, moveToFirstWrongAnswer, reviewEditing, saving, user]);
 
   useEffect(() => {
     if (!detail || !user || autoFinishedRef.current) return;
@@ -618,6 +678,16 @@ export default function RoomExamPage() {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2 sm:flex">
+                {finished && (
+                  <button
+                    type="button"
+                    onClick={() => void handleOmrAction()}
+                    disabled={saving}
+                    className="h-11 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832] disabled:opacity-45"
+                  >
+                    {reviewEditing ? "수정 답안 재채점" : "오답 수정"}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleRevealScore()}
@@ -650,17 +720,21 @@ export default function RoomExamPage() {
                 answersList={answersList}
                 userAnswers={userAnswers}
                 onChangeAnswer={(num, val) => {
-                  if (finished) return;
+                  if (answersLocked) return;
                   const next = { ...userAnswers, [num]: val };
                   setUserAnswers(next);
                   void syncProgress(next, false);
                 }}
                 isGraded={finished}
-                onAction={() => void handleFinish()}
+                answersLocked={answersLocked}
+                actionLabel={finished ? (reviewEditing ? "수정 답안 재채점" : "오답 수정하기") : "내 시험 종료"}
+                statusLabel={finished ? (reviewEditing ? "오답 수정 중" : "채점 완료 상태") : "작성 답안 채점"}
+                onAction={() => void handleOmrAction()}
                 period="1"
                 setPeriod={() => {}}
                 mobileActiveIndex={omrMobileIndex}
                 onMobileActiveIndexChange={moveToOmrMobileIndex}
+                focusActiveQuestionSignal={omrFocusSignal}
               />
             </div>
 

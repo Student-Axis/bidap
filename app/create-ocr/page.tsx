@@ -139,6 +139,7 @@ export default function CreateOcrPage() {
   const [purpose, setPurpose] = useState<SheetPurpose>("workbook");
   const [mockSubject, setMockSubject] = useState<MockSubject>("math");
   const [mockMathGrade, setMockMathGrade] = useState<MockMathGrade>("high12");
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -237,6 +238,12 @@ export default function CreateOcrPage() {
     }
   };
 
+  const handlePickedFile = (file: File | undefined) => {
+    if (!file) return;
+    setOcrPreviewUrl(file.type.startsWith("image/") ? URL.createObjectURL(file) : null);
+    void runOcrProcessing(file);
+  };
+
   if (loading) return null;
 
   return (
@@ -281,26 +288,45 @@ export default function CreateOcrPage() {
             </div>
 
             <input
-              ref={fileInputRef}
+              ref={cameraInputRef}
               className="hidden"
               type="file"
               accept="image/*"
               capture="environment"
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  setOcrPreviewUrl(file.type.startsWith("image/") ? URL.createObjectURL(file) : null);
-                  void runOcrProcessing(file);
-                }
+                handlePickedFile(e.target.files?.[0]);
+                e.currentTarget.value = "";
               }}
             />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="h-11 bg-[#17201b] hover:bg-[#29372f] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-            >
-              이미지 선택해서 AI 스캔
-            </button>
+            <input
+              ref={fileInputRef}
+              className="hidden"
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                handlePickedFile(e.target.files?.[0]);
+                e.currentTarget.value = "";
+              }}
+            />
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="h-11 bg-[#17201b] hover:bg-[#29372f] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                카메라로 촬영해서 AI 스캔
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="h-11 border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
+              >
+                사진에서 선택해서 AI 스캔
+              </button>
+            </div>
+            <p className="text-[11px] font-bold leading-5 text-[#667067]">
+              iPad에서 카메라 화면이 검게 보이면 iPadOS 카메라 권한/브라우저 캡처 문제일 수 있어요. 사진 앱으로 먼저 촬영한 뒤 사진에서 선택을 사용하면 바로 스캔할 수 있습니다.
+            </p>
           </div>
 
           <div className="border border-[#cfd7cc] bg-white p-5 flex flex-col justify-between">

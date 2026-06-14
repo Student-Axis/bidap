@@ -562,9 +562,9 @@ export default function DashboardPage() {
       <div
         key={sheet.id}
         onClick={() => router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
-        className="cursor-pointer border-b border-[#edf0ec] px-3 py-3.5 transition last:border-b-0 hover:bg-[#fbfcfa] group"
+        className="group cursor-pointer border-b border-[#edf0ec] px-2.5 py-3 transition last:border-b-0 hover:bg-[#fbfcfa] sm:px-3 sm:py-3.5"
       >
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 sm:items-center sm:gap-3">
+        <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
           <div className="min-w-0">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <p className="min-w-0 truncate text-sm font-black text-[#101612] group-hover:text-[#214832]">
@@ -584,7 +584,7 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <div className="flex shrink-0 items-start justify-end gap-1.5">
+          <div className="flex min-w-0 shrink-0 items-start justify-end gap-1.5">
             <button
               type="button"
               onClick={(event) => void handleShare(sheet, event)}
@@ -597,7 +597,7 @@ export default function DashboardPage() {
                     : `${sheet.title} 공유`
               }
               title={sheet.importedFromShare ? "공유불가" : sheet.isShared ? "공유 해제" : "공유"}
-              className="flex h-10 w-10 items-center justify-center border border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+              className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
             >
               {sharingSheetId === sheet.id ? (
                 <Loader2 size={16} className="animate-spin" />
@@ -617,7 +617,7 @@ export default function DashboardPage() {
               }}
               aria-label={`${sheet.title} 수정`}
               title="수정"
-              className="flex h-10 w-10 items-center justify-center border border-[#cfd7cc] bg-[#f8fafc] text-[#1e293b] hover:bg-white cursor-pointer md:h-8 md:w-8"
+              className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#cfd7cc] bg-[#f8fafc] text-[#1e293b] hover:bg-white cursor-pointer md:h-8 md:w-8"
             >
               <Pencil size={16} />
             </button>
@@ -632,20 +632,23 @@ export default function DashboardPage() {
               aria-label={`${sheet.title} 삭제`}
               title="삭제"
               disabled={deletingSheetId === sheet.id}
-              className="flex h-10 w-10 items-center justify-center text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+              className="flex h-10 w-10 shrink-0 items-center justify-center text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
             >
               {deletingSheetId === sheet.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
             </button>
           </div>
         </div>
 
-        <div className="mt-3 grid w-full grid-cols-[minmax(0,1fr)_86px] items-center gap-2">
+        <div className="mt-2.5 grid w-full grid-cols-[minmax(0,1fr)_56px] items-center gap-2 sm:mt-3 sm:grid-cols-[minmax(0,1fr)_86px]">
           <div className="flex h-2 overflow-hidden bg-[#e5e9e2]">
             <div className="h-full bg-[#214832]" style={{ width: `${correctBarRate}%` }} />
             <div className="h-full bg-[#c24132]" style={{ width: `${wrongBarRate}%` }} />
           </div>
           <div className="text-right leading-none">
-            <p className="text-xs font-black text-[#214832]">정답률 {accuracyRate}%</p>
+            <p className="text-sm font-black text-[#214832] sm:text-xs">
+              <span className="hidden sm:inline">정답률 </span>
+              {accuracyRate}%
+            </p>
             <p className="mt-1 text-[11px] font-black text-[#c24132]">오답 {wrongCount}</p>
           </div>
         </div>
@@ -658,10 +661,10 @@ export default function DashboardPage() {
     const isExpanded = expandedGroupIds.includes(group.id);
 
     return (
-      <div key={`group-${group.id}`} className="border-b border-[#edf0ec] px-3 py-3.5 last:border-b-0">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+      <div key={`group-${group.id}`} className="border-b border-[#edf0ec] px-2.5 py-3 last:border-b-0 sm:px-3 sm:py-3.5">
+        <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
           <div className="min-w-0">
-            <div className="flex min-w-0 items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start justify-between gap-2 sm:gap-3">
               <div className="min-w-0">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <h4 className="truncate text-sm font-black text-[#101612]">{group.name}</h4>
@@ -689,7 +692,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-1.5">
+          <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={(event) => toggleGroupDetail(group.id, event)}
@@ -779,23 +782,23 @@ export default function DashboardPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
-      <header className="border-b border-[#d9ded4] bg-white">
-        <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-5 sm:py-4">
+      <main className="min-h-screen overflow-x-hidden bg-[#f7f8f4] text-[#17201b]">
+        <header className="border-b border-[#d9ded4] bg-white">
+        <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-between gap-2 px-2.5 py-3 sm:gap-3 sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center gap-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/icon.svg" alt="비답" className="h-8 w-8 shrink-0" />
             <span className="truncate text-base font-black text-[#101612] sm:text-lg">비답 대시보드</span>
             <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">BIDAP DASHBOARD</span>
           </div>
-          <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1.5 text-xs sm:gap-2">
+          <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1 text-[11px] sm:gap-2 sm:text-xs">
             <span className="hidden max-w-[240px] truncate font-semibold text-[#566158] sm:inline">
               {profile?.nickname || user?.email || (user?.isAnonymous ? "익명 사용자" : "체험 모드 회원")}
             </span>
             <button
               type="button"
               onClick={() => router.push("/mypage")}
-              className="h-10 whitespace-nowrap border border-[#214832] bg-white px-3 font-black text-[#214832] transition hover:bg-[#f2faf3] sm:h-auto sm:px-2.5 sm:py-1.5"
+              className="h-10 whitespace-nowrap border border-[#214832] bg-white px-2 font-black text-[#214832] transition hover:bg-[#f2faf3] sm:h-auto sm:px-2.5 sm:py-1.5"
             >
               내 정보
             </button>
@@ -803,14 +806,14 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => router.push("/admin")}
-                className="h-10 whitespace-nowrap border border-[#214832] bg-[#eef6e9] px-3 font-black text-[#214832] transition hover:bg-[#dff3e2] sm:h-auto sm:px-2.5 sm:py-1.5"
+                className="h-10 whitespace-nowrap border border-[#214832] bg-[#eef6e9] px-2 font-black text-[#214832] transition hover:bg-[#dff3e2] sm:h-auto sm:px-2.5 sm:py-1.5"
               >
                 관리자
               </button>
             )}
             <button
               onClick={handleLogout}
-              className="h-10 whitespace-nowrap border border-[#cfd7cc] bg-white px-3 font-bold transition hover:bg-red-50 hover:text-red-600 cursor-pointer sm:h-auto sm:px-2.5 sm:py-1.5"
+              className="h-10 whitespace-nowrap border border-[#cfd7cc] bg-white px-2 font-bold transition hover:bg-red-50 hover:text-red-600 cursor-pointer sm:h-auto sm:px-2.5 sm:py-1.5"
             >
               로그아웃
             </button>
@@ -818,10 +821,10 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <section className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-5">
+      <section className="mx-auto max-w-7xl px-0 py-3 sm:px-5 sm:py-5">
         <div className="grid gap-3 sm:gap-4">
           <div className="grid gap-3">
-            <div className="border border-[#cfd7cc] bg-white p-2 shadow-xs sm:overflow-x-auto sm:p-3">
+            <div className="overflow-hidden border border-[#cfd7cc] bg-white p-2 shadow-xs sm:overflow-x-auto sm:p-3">
               <div className="grid grid-cols-3 items-stretch gap-2 sm:flex sm:min-w-max">
                 <button
                   onClick={() => router.push("/create-ocr")}
@@ -864,7 +867,7 @@ export default function DashboardPage() {
 
           </div>
 
-          <div className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
+          <div className="min-w-0 border border-[#cfd7cc] bg-white p-2.5 shadow-xs sm:p-4">
             <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-3 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h2 className="text-base font-black text-[#101612]">내 저장 정답지</h2>
@@ -873,7 +876,7 @@ export default function DashboardPage() {
                 </p>
               </div>
 
-              <div className="grid gap-2 lg:grid-cols-[260px_170px_150px]">
+              <div className="grid min-w-0 gap-2 lg:grid-cols-[260px_170px_150px]">
                 <label className="block">
                   <span className="sr-only">문제 검색</span>
                   <input
@@ -924,7 +927,7 @@ export default function DashboardPage() {
                   <p className="text-xs font-bold text-[#667067]">검색/필터 조건에 맞는 정답지가 없습니다.</p>
                 </div>
               ) : (
-                <div className="border border-[#dfe4dc] bg-white">
+                <div className="min-w-0 overflow-hidden border border-[#dfe4dc] bg-white">
                   {filteredGroups.map(renderGroupRow)}
                   {filteredSheets.map(renderSheetRow)}
                 </div>

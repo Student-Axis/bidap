@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
@@ -46,6 +46,11 @@ type AnswerAttempt = {
   isCorrect: boolean;
   mode: string;
   createdAt: string;
+};
+
+type OmrRetrySnapshot = {
+  wrongChoices: Record<number, string[]>;
+  correctNumbers: number[];
 };
 
 // 피로도가 가장 낮은 모노크롬 차콜 블랙 테마로 고정
@@ -112,6 +117,12 @@ function buildScorePoints(answers: ExtractedAnswer[], preset: ScorePreset) {
   return Object.fromEntries(answers.map((item) => [item.number, 1]));
 }
 
+function getQuestionPoint(points: Record<number, number>, questionNumber: number) {
+  const rawPoint = points[questionNumber] ?? (points as Record<string, number>)[String(questionNumber)] ?? 1;
+  const point = Number(rawPoint);
+  return Number.isFinite(point) ? point : 0;
+}
+
 function getInitialStudyMode(): StudyMode {
   if (typeof window === "undefined") {
     return "exam";
@@ -123,6 +134,46 @@ function getInitialStudyMode(): StudyMode {
 
 function getAllowedMode(sheet: ScanResult): StudyMode {
   return sheet.purpose ?? "workbook";
+}
+
+function createEmptyOmrRetrySnapshot(): OmrRetrySnapshot {
+  return { wrongChoices: {}, correctNumbers: [] };
+}
+
+function buildOmrRetrySnapshot(
+  answers: ExtractedAnswer[],
+  userAnswers: Record<string | number, string>,
+): OmrRetrySnapshot {
+  const correctNumbers: number[] = [];
+
+  answers.forEach((item) => {
+    const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
+    if (!value) return;
+
+    if (value === item.answer.trim()) {
+      correctNumbers.push(item.number);
+      return;
+    }
+  });
+
+  return { wrongChoices: {}, correctNumbers };
+}
+
+function mergeOmrRetrySnapshot(previous: OmrRetrySnapshot, next: OmrRetrySnapshot): OmrRetrySnapshot {
+  return {
+    wrongChoices: {},
+    correctNumbers: Array.from(new Set(next.correctNumbers)),
+  };
+}
+
+function findFirstWrongAnswerIndex(
+  answers: ExtractedAnswer[],
+  userAnswers: Record<string | number, string>,
+) {
+  return answers.findIndex((item) => {
+    const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
+    return value !== item.answer.trim();
+  });
 }
 
 export default function GradingPage() {
@@ -142,6 +193,9 @@ export default function GradingPage() {
   const [answerKindOverrides, setAnswerKindOverrides] = useState<Record<number, "choice" | "short">>({});
   const [scorePoints, setScorePoints] = useState<Record<number, number>>({});
   const [creatingWrongOnlySheet, setCreatingWrongOnlySheet] = useState(false);
+  const [omrRetrySnapshot, setOmrRetrySnapshot] = useState<OmrRetrySnapshot>(createEmptyOmrRetrySnapshot);
+  const [omrFocusSignal, setOmrFocusSignal] = useState(0);
+  const autoGradeTimerRef = useRef<number | null>(null);
 
   // OMR 기재용 메타 정보
   const [examineeTitle, setExamineeTitle] = useState("");
@@ -175,10 +229,16 @@ export default function GradingPage() {
       const safeStoredOmrIndex = Number.isFinite(storedOmrIndex)
         ? Math.min(Math.max(storedOmrIndex, 0), Math.max(0, target.answers.length - 1))
         : 0;
+      const parsedKindOverrides = storedKindOverrides
+        ? JSON.parse(storedKindOverrides) as Record<number, "choice" | "short">
+        : {};
+      const restoredAnswers = (target.answers as ExtractedAnswer[]).map((answer) => ({
+        ...answer,
+        kind: parsedKindOverrides[answer.number] ?? answer.kind,
+      }));
+
       setActiveSheet(sheet);
-      setAnswerKindOverrides(
-        storedKindOverrides ? JSON.parse(storedKindOverrides) as Record<number, "choice" | "short"> : {},
-      );
+      setAnswerKindOverrides(parsedKindOverrides);
       setWorkbookIndex(safeStoredWorkbookIndex);
       setOmrMobileIndex(safeStoredOmrIndex);
       setStudyMode(getAllowedMode(sheet));
@@ -199,6 +259,11 @@ export default function GradingPage() {
         const nextIsGraded = Boolean(progress.isGraded && hasAnyAnswer);
         setUserAnswers(progress.userAnswers ?? {});
         setIsGraded(nextIsGraded);
+        setOmrRetrySnapshot(
+          nextIsGraded
+            ? buildOmrRetrySnapshot(restoredAnswers, progress.userAnswers ?? {})
+            : createEmptyOmrRetrySnapshot(),
+        );
         setScorePoints(nextScorePoints);
         if (progress.isGraded && !hasAnyAnswer) {
           void saveUserProgress(uid, sheetId, progress.userAnswers ?? {}, false, nextScorePoints);
@@ -217,6 +282,7 @@ export default function GradingPage() {
         });
         setUserAnswers(clean);
         setWorkbookSubmitted({});
+        setOmrRetrySnapshot(createEmptyOmrRetrySnapshot());
         setScorePoints(defaultScorePoints);
       }
     } catch (e) {
@@ -285,6 +351,36 @@ export default function GradingPage() {
     };
   }, [answersList, userAnswers]);
 
+  const scoreSummary = useMemo(() => {
+    let totalScore = 0;
+    let earnedScore = 0;
+    let answered = 0;
+    let correct = 0;
+
+    answersList.forEach((item) => {
+      const point = getQuestionPoint(scorePoints, item.number);
+      const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
+      totalScore += point;
+
+      if (value !== "") {
+        answered += 1;
+      }
+
+      if (value !== "" && value === item.answer.trim()) {
+        correct += 1;
+        earnedScore += point;
+      }
+    });
+
+    return {
+      totalScore,
+      earnedScore,
+      answered,
+      correct,
+      wrong: Math.max(0, answered - correct),
+    };
+  }, [answersList, scorePoints, userAnswers]);
+
   const currentWorkbookItem = answersList[workbookIndex];
   const currentWorkbookValue = currentWorkbookItem
     ? userAnswers[currentWorkbookItem.number] ?? ""
@@ -295,17 +391,15 @@ export default function GradingPage() {
   const isWorkbookQuestionLocked = (questionNumber: number) => {
     const target = answersList.find((item) => item.number === questionNumber);
     const value = String(userAnswers[questionNumber] ?? "").trim();
-    if (!target || value === "") return false;
+    if (!target) return false;
+    if (Boolean(workbookSubmitted[questionNumber]) && value !== "" && value === target.answer.trim()) return true;
 
-    const submittedWrong = Boolean(workbookSubmitted[questionNumber]) && value !== target.answer.trim();
-    const recordedWrong = attemptHistory.some(
+    return attemptHistory.some(
       (attempt) =>
         attempt.questionNumber === questionNumber &&
-        !attempt.isCorrect &&
-        attempt.selectedAnswer === value,
+        attempt.isCorrect &&
+        attempt.selectedAnswer === target.answer.trim(),
     );
-
-    return submittedWrong || recordedWrong;
   };
   const currentWorkbookCorrect =
     currentWorkbookItem &&
@@ -314,14 +408,6 @@ export default function GradingPage() {
   const currentWorkbookLocked = currentWorkbookItem
     ? isWorkbookQuestionLocked(currentWorkbookItem.number)
     : false;
-  const currentWorkbookWrongAttempts = useMemo(() => {
-    if (!currentWorkbookItem) return [];
-    return attemptHistory.filter((attempt) => attempt.questionNumber === currentWorkbookItem.number && !attempt.isCorrect);
-  }, [attemptHistory, currentWorkbookItem]);
-  const recentWrongAttempts = useMemo(
-    () => attemptHistory.filter((attempt) => !attempt.isCorrect).slice(0, 8),
-    [attemptHistory],
-  );
   const wrongOnlyCount = useMemo(() => {
     const numbers = new Set<number>();
 
@@ -344,6 +430,71 @@ export default function GradingPage() {
 
     return numbers.size;
   }, [answersList, attemptHistory, userAnswers]);
+
+  const omrCorrectNumberSet = useMemo(
+    () => new Set(omrRetrySnapshot.correctNumbers.map((number) => String(number))),
+    [omrRetrySnapshot.correctNumbers],
+  );
+  const hasOmrRetryHistory = useMemo(
+    () => omrRetrySnapshot.correctNumbers.length > 0,
+    [omrRetrySnapshot.correctNumbers],
+  );
+  const omrActionLabel = hasOmrRetryHistory || isGraded ? "재채점" : "채점";
+
+  useEffect(() => {
+    return () => {
+      if (autoGradeTimerRef.current !== null) {
+        window.clearTimeout(autoGradeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const clearAutoGradeTimer = () => {
+    if (autoGradeTimerRef.current !== null) {
+      window.clearTimeout(autoGradeTimerRef.current);
+      autoGradeTimerRef.current = null;
+    }
+  };
+
+  const gradeOmrAnswers = (answers: Record<string | number, string>) => {
+    clearAutoGradeTimer();
+    const nextSnapshot = buildOmrRetrySnapshot(answersList, answers);
+    const firstWrongIndex = findFirstWrongAnswerIndex(answersList, answers);
+    setOmrRetrySnapshot((previous) => mergeOmrRetrySnapshot(previous, nextSnapshot));
+    setIsGraded(true);
+    if (firstWrongIndex >= 0) {
+      moveToOmrMobileIndex(firstWrongIndex);
+      setOmrFocusSignal((signal) => signal + 1);
+    }
+    void syncProgress(answers, true);
+  };
+
+  const scheduleAutoGradeIfLastQuestion = (
+    questionNumber: number,
+    value: string,
+    nextAnswers: Record<string | number, string>,
+  ) => {
+    if (studyMode === "workbook" || answersList.length === 0 || !value.trim()) {
+      return;
+    }
+
+    const lastQuestion = answersList[answersList.length - 1];
+    if (lastQuestion.number !== questionNumber) {
+      return;
+    }
+
+    clearAutoGradeTimer();
+    autoGradeTimerRef.current = window.setTimeout(() => {
+      gradeOmrAnswers(nextAnswers);
+    }, 1000);
+  };
+
+  const canUpdateOmrAnswer = (questionNumber: number) => {
+    if (studyMode === "workbook") return true;
+    if (omrCorrectNumberSet.has(String(questionNumber))) return false;
+
+    return true;
+  };
 
   const moveToWorkbookIndex = (nextIndexOrUpdater: number | ((previous: number) => number)) => {
     setWorkbookIndex((previous) => {
@@ -372,6 +523,8 @@ export default function GradingPage() {
       if (isWorkbookQuestionLocked(num)) {
         return;
       }
+    } else if (!canUpdateOmrAnswer(num)) {
+      return;
     }
 
     const next = { ...userAnswers, [num]: val };
@@ -379,7 +532,9 @@ export default function GradingPage() {
     if (studyMode === "workbook") {
       setWorkbookSubmitted((prev) => ({ ...prev, [num]: false }));
     }
-    void syncProgress(next, studyMode === "workbook" ? workbookStats.complete : isGraded);
+    const nextGradedState = studyMode === "workbook" ? workbookStats.complete : isGraded;
+    void syncProgress(next, nextGradedState);
+    scheduleAutoGradeIfLastQuestion(num, val, next);
   };
 
   const updateWorkbookAnswerKind = (questionNumber: number, kind: "choice" | "short") => {
@@ -409,29 +564,39 @@ export default function GradingPage() {
     if (!currentWorkbookItem || !user || !activeSheet?.id) return;
     if (currentWorkbookSubmitted) return;
     if (currentWorkbookLocked) return;
-    if (!currentWorkbookValue.trim()) {
+    const submittedAnswer = currentWorkbookValue.trim();
+    if (!submittedAnswer) {
       alert("답을 먼저 입력해 주세요.");
       return;
     }
 
-    const isCorrectNow = currentWorkbookValue.trim() === currentWorkbookItem.answer.trim();
+    const isCorrectNow = submittedAnswer === currentWorkbookItem.answer.trim();
+    const nextAnswers = isCorrectNow
+      ? userAnswers
+      : {
+          ...userAnswers,
+          [currentWorkbookItem.number]: "",
+        };
     const nextSubmitted = {
       ...workbookSubmitted,
       [currentWorkbookItem.number]: true,
     };
+    if (!isCorrectNow) {
+      setUserAnswers(nextAnswers);
+    }
     setWorkbookSubmitted(nextSubmitted);
     const willComplete = answersList.every((item) => {
-      const value = (userAnswers[item.number] ?? "").trim();
+      const value = (nextAnswers[item.number] ?? "").trim();
       return item.number === currentWorkbookItem.number
-        ? currentWorkbookValue.trim() === item.answer.trim()
+        ? submittedAnswer === item.answer.trim()
         : value !== "" && value === item.answer.trim();
     });
-    void syncProgress(userAnswers, willComplete);
+    void syncProgress(nextAnswers, willComplete);
     void recordAnswerAttempt({
       userId: user.uid,
       sheetId: activeSheet.id,
       questionNumber: currentWorkbookItem.number,
-      selectedAnswer: currentWorkbookValue.trim(),
+      selectedAnswer: submittedAnswer,
       mode: "workbook",
     })
       .then((attempt) => {
@@ -465,26 +630,6 @@ export default function GradingPage() {
     moveToWorkbookIndex((prev) => prev + direction);
   };
 
-  const jumpToNextWorkbookTarget = () => {
-    if (answersList.length === 0) return;
-    const nextWrongOrEmpty = answersList.findIndex((item, index) => {
-      if (index <= workbookIndex) return false;
-      const value = (userAnswers[item.number] ?? "").trim();
-      return value === "" || value !== item.answer.trim();
-    });
-
-    if (nextWrongOrEmpty >= 0) {
-      moveToWorkbookIndex(nextWrongOrEmpty);
-      return;
-    }
-
-    const firstWrongOrEmpty = answersList.findIndex((item) => {
-      const value = (userAnswers[item.number] ?? "").trim();
-      return value === "" || value !== item.answer.trim();
-    });
-    moveToWorkbookIndex(firstWrongOrEmpty >= 0 ? firstWrongOrEmpty : answersList.length - 1);
-  };
-
   if (loading || !activeSheet) {
     return (
       <div className="min-h-screen bg-[#f7f8f4] flex items-center justify-center">
@@ -503,15 +648,27 @@ export default function GradingPage() {
         </div>
 
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-          {studyMode !== "workbook" && !isGraded && (
+          {studyMode !== "workbook" && (
+            <div className="col-span-2 border border-[#214832] bg-[#f8fbf5] px-3 py-2 text-right sm:min-w-44 sm:text-left">
+              <p className="text-[10px] font-black text-[#566158]">
+                {studyMode === "mock" ? "모의고사 총점" : "시험지 총점"}
+              </p>
+              <p className="mt-0.5 text-base font-black text-[#214832]">
+                {isGraded ? `${scoreSummary.earnedScore} / ${scoreSummary.totalScore}점` : `총점 ${scoreSummary.totalScore}점`}
+              </p>
+              {isGraded && (
+                <p className="mt-0.5 text-[10px] font-bold text-[#667067]">
+                  정답 {scoreSummary.correct} · 오답 {scoreSummary.wrong} · 입력 {scoreSummary.answered}/{answersList.length}
+                </p>
+              )}
+            </div>
+          )}
+          {studyMode !== "workbook" && (
             <button
-              onClick={() => {
-                setIsGraded(true);
-                void syncProgress(userAnswers, true);
-              }}
+              onClick={() => gradeOmrAnswers(userAnswers)}
               className="h-11 bg-[#214832] px-3 text-xs font-bold text-white hover:bg-[#153021] cursor-pointer sm:h-auto sm:px-4 sm:py-2"
             >
-              마킹 답안 채점 수행
+              {omrActionLabel}
             </button>
           )}
 
@@ -569,7 +726,7 @@ export default function GradingPage() {
                           type="button"
                           onClick={() => updateAnswer(currentWorkbookItem.number, selected ? "" : value)}
                           disabled={currentWorkbookLocked}
-                          className={`h-16 border-2 text-xl font-black transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-70 sm:h-14 sm:text-lg ${
+                          className={`h-16 border-2 text-xl font-black transition cursor-pointer disabled:cursor-not-allowed sm:h-14 sm:text-lg ${
                             selected
                               ? "border-[#214832] bg-[#214832] text-white"
                               : "border-[#cbd5e1] bg-[#f8fafc] text-[#1e293b] hover:bg-white"
@@ -599,24 +756,11 @@ export default function GradingPage() {
                       </div>
                     ) : (
                       <div className="border border-rose-300 bg-rose-50 px-4 py-3 text-base font-black text-rose-600 sm:text-sm">
-                        X 오답으로 잠겼습니다. 오답만 풀기에서 다시 풀 수 있습니다.
+                        X 오답입니다. 답을 바꾸고 이 페이지에서 다시 채점할 수 있습니다.
                       </div>
                     )
                   )}
                 </div>
-
-                {currentWorkbookWrongAttempts.length > 0 && (
-                  <div className="mt-3 border border-amber-300 bg-amber-50 px-4 py-3">
-                    <p className="text-xs font-black text-amber-800">이 문제 오답 기록</p>
-                    <p className="mt-1 text-sm font-bold text-amber-900">
-                      전에 선택한 답:{" "}
-                      {currentWorkbookWrongAttempts
-                        .slice(0, 5)
-                        .map((attempt) => attempt.selectedAnswer)
-                        .join(" · ")}
-                    </p>
-                  </div>
-                )}
 
                 <div className="mt-4 hidden flex-wrap gap-2 sm:flex">
                   <button
@@ -634,13 +778,6 @@ export default function GradingPage() {
                     className="px-5 py-2 bg-[#214832] text-white text-xs font-bold hover:bg-[#153021] cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     이 문제 채점
-                  </button>
-                  <button
-                    type="button"
-                    onClick={jumpToNextWorkbookTarget}
-                    className="px-4 py-2 border border-[#cfd7cc] bg-[#f8fafc] text-xs font-bold text-[#1e293b] hover:bg-white cursor-pointer"
-                  >
-                    다음 미완료/오답
                   </button>
                   <button
                     type="button"
@@ -679,13 +816,6 @@ export default function GradingPage() {
                       다음
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={jumpToNextWorkbookTarget}
-                    className="mt-2 h-10 w-full border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832]"
-                  >
-                    다음 미완료/오답으로 이동
-                  </button>
                 </div>
               </div>
             )}
@@ -745,42 +875,6 @@ export default function GradingPage() {
                 );
               })}
             </div>
-
-            <div className="mt-5 border-t border-[#dfe4dc] pt-4">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-black text-[#101612]">최근 오답 기록</h3>
-                <span className="text-xs font-black text-rose-600">{recentWrongAttempts.length}</span>
-              </div>
-              {recentWrongAttempts.length === 0 ? (
-                <p className="mt-3 border border-dashed border-[#cfd7cc] bg-[#fbfcfa] p-3 text-xs font-bold text-[#667067]">
-                  아직 기록된 오답 선택이 없습니다.
-                </p>
-              ) : (
-                <div className="mt-3 divide-y divide-[#edf0ec] border border-[#dfe4dc]">
-                  {recentWrongAttempts.map((attempt) => (
-                    <button
-                      key={attempt.id}
-                      type="button"
-                      onClick={() => {
-                        const targetIndex = answersList.findIndex((item) => item.number === attempt.questionNumber);
-                        if (targetIndex >= 0) moveToWorkbookIndex(targetIndex);
-                      }}
-                      className="flex w-full items-center justify-between gap-3 bg-white px-3 py-2 text-left hover:bg-[#fbfcfa]"
-                    >
-                      <span className="min-w-0">
-                        <span className="block text-xs font-black text-[#101612]">{attempt.questionNumber}번</span>
-                        <span className="mt-0.5 block truncate text-[11px] font-semibold text-[#667067]">
-                          선택 {attempt.selectedAnswer}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-[10px] font-bold text-[#8a948c]">
-                        {new Date(attempt.createdAt).toLocaleDateString("ko-KR")}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
           </aside>
         </div>
       ) : (
@@ -793,21 +887,18 @@ export default function GradingPage() {
           setSubject={setExamineeSubject}
           answersList={answersList}
           userAnswers={userAnswers}
-          onChangeAnswer={(num, val) => {
-            const next = { ...userAnswers, [num]: val };
-            setUserAnswers(next);
-            void syncProgress(next);
-          }}
+          onChangeAnswer={updateAnswer}
           isGraded={isGraded}
-          onAction={() => {
-            const nextState = !isGraded;
-            setIsGraded(nextState);
-            void syncProgress(userAnswers, nextState);
-          }}
+          answersLocked={false}
+          lockedQuestionNumbers={omrRetrySnapshot.correctNumbers}
+          actionLabel={omrActionLabel}
+          statusLabel={isGraded ? "채점 완료" : "채점 대기"}
+          onAction={() => gradeOmrAnswers(userAnswers)}
           period={period}
           setPeriod={setPeriod}
           mobileActiveIndex={omrMobileIndex}
           onMobileActiveIndexChange={moveToOmrMobileIndex}
+          focusActiveQuestionSignal={omrFocusSignal}
         />
       )}
     </main>

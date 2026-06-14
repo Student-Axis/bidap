@@ -6,6 +6,7 @@ import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import {
   deleteStudyRoom,
+  deleteRoomExamSession,
   getRoomDetail,
   removeRoomMember,
   removeRoomSheet,
@@ -41,6 +42,19 @@ type RoomDetail = {
   };
   members: RoomMember[];
   sheets: RoomSheet[];
+  sessions: Array<{
+    id: number;
+    sheetId: number;
+    status: "waiting" | "running" | "finished";
+    durationSeconds: number;
+    startedAt?: string | null;
+    createdByUserId: string;
+    sheetTitle: string;
+    purpose?: "workbook" | "mock" | "exam";
+    participantCount: number;
+    readyCount: number;
+    finishedCount: number;
+  }>;
 };
 
 function getPurposeLabel(purpose?: string) {
@@ -68,6 +82,7 @@ export default function RoomManagePage() {
   const [roomName, setRoomName] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deletingSessionId, setDeletingSessionId] = useState<number | null>(null);
 
   const isOwner = detail?.room.myRole === "owner";
   const inviteUrl = useMemo(() => {
@@ -163,6 +178,21 @@ export default function RoomManagePage() {
       alert(error instanceof Error ? error.message : "공통 문제를 제거하지 못했습니다.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteSession = async (session: RoomDetail["sessions"][number]) => {
+    if (!user || saving || deletingSessionId) return;
+    if (!confirm(`"${session.sheetTitle}" 시험보기를 삭제할까요? 대기/시험 진행 기록이 함께 삭제됩니다.`)) return;
+    setDeletingSessionId(session.id);
+    try {
+      await deleteRoomExamSession(session.id, user.uid);
+      await loadRoom(user.uid);
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "시험보기를 삭제하지 못했습니다.");
+    } finally {
+      setDeletingSessionId(null);
     }
   };
 
@@ -344,6 +374,46 @@ export default function RoomManagePage() {
                     >
                       공통 문제 제거
                     </button>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="border border-[#cfd7cc] bg-white shadow-xs">
+            <div className="border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-3 sm:px-4">
+              <h2 className="text-base font-black">시험보기 관리</h2>
+              <p className="mt-0.5 text-xs font-bold text-[#667067]">{detail.sessions.length}개 진행 중</p>
+            </div>
+            {detail.sessions.length === 0 ? (
+              <p className="p-8 text-center text-xs font-bold text-[#667067]">삭제할 시험보기가 없습니다.</p>
+            ) : (
+              <div className="grid gap-3 p-3 sm:grid-cols-2 sm:p-4">
+                {detail.sessions.map((session) => (
+                  <article key={session.id} className="border border-[#dfe4dc] bg-white p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="line-clamp-2 text-sm font-black">{session.sheetTitle}</h3>
+                        <p className="mt-1 text-xs font-bold text-[#667067]">
+                          {session.status === "waiting"
+                            ? `대기 중 · 준비 ${session.readyCount}/${session.participantCount}`
+                            : `시험 중 · 종료 ${session.finishedCount}/${session.participantCount}`}
+                        </p>
+                      </div>
+                      <span className="shrink-0 border border-[#214832] bg-[#eef6e9] px-2 py-1 text-[10px] font-black text-[#214832]">
+                        {session.status === "waiting" ? "대기" : "라이브"}
+                      </span>
+                    </div>
+                    {(detail.room.myRole === "owner" || detail.room.myRole === "admin" || session.createdByUserId === user?.uid) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSession(session)}
+                        disabled={saving || deletingSessionId === session.id}
+                        className="mt-3 h-10 w-full border border-[#a8201a] bg-white text-xs font-black text-[#a8201a] disabled:cursor-wait disabled:opacity-45"
+                      >
+                        {deletingSessionId === session.id ? "삭제 중" : "시험보기 삭제"}
+                      </button>
+                    )}
                   </article>
                 ))}
               </div>

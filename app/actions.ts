@@ -2452,6 +2452,7 @@ export async function getRoomDetail(roomId: number, userId: string) {
           WHEN es.ended_at IS NULL THEN NULL
           ELSE FLOOR(EXTRACT(EPOCH FROM es.ended_at) * 1000)::bigint
         END as "endedAtMs",
+        es.created_by_user_id as "createdByUserId",
         es.created_at as "createdAt",
         s.title as "sheetTitle",
         s.purpose,
@@ -2573,6 +2574,39 @@ export async function createRoomExamSession(roomId: number, sheetId: number, use
   `;
 
   return { id: sessionId };
+}
+
+export async function deleteRoomExamSession(sessionId: number, userId: string) {
+  await ensureTables();
+  const sql = getDb();
+
+  const sessionRows = await sql`
+    SELECT
+      id,
+      room_id as "roomId",
+      created_by_user_id as "createdByUserId"
+    FROM room_exam_sessions
+    WHERE id = ${sessionId}
+    LIMIT 1
+  `;
+
+  const session = sessionRows[0];
+  if (!session) {
+    throw new Error("삭제할 시험보기를 찾지 못했습니다.");
+  }
+
+  const role = await assertRoomRole(Number(session.roomId), userId, ["owner", "admin", "member"]);
+  const isCreator = String(session.createdByUserId) === userId;
+  if (role === "member" && !isCreator) {
+    throw new Error("내가 만든 시험보기만 삭제할 수 있습니다.");
+  }
+
+  await sql`
+    DELETE FROM room_exam_sessions
+    WHERE id = ${sessionId}
+  `;
+
+  return { success: true };
 }
 
 export async function getRoomExamSession(sessionId: number, userId: string, touchPresence = true) {

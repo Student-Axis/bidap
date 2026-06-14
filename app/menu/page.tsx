@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { APP_VERSION } from "@/lib/version";
 
 type Shortcut = {
   title: string;
@@ -88,6 +89,7 @@ export default function MenuPage() {
             <div className="min-w-0">
               <p className="text-[11px] font-black text-[#214832]">BIDAP MENU</p>
               <h1 className="mt-0.5 text-lg font-black text-[#101612]">바로가기</h1>
+              <p className="mt-1 text-[11px] font-bold text-[#667067]">v{APP_VERSION}</p>
             </div>
             <button
               type="button"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 
 type ExtractedAnswer = {
   number: number;
@@ -30,11 +30,17 @@ type OmrLayoutProps = {
   onChangeAnswer: (num: number, val: string) => void;
   onChangeKind?: (num: number, kind: "choice" | "short") => void;
   isGraded?: boolean;
+  answersLocked?: boolean;
+  actionLabel?: string;
+  statusLabel?: string;
+  disabledChoiceMap?: Record<string | number, string[]>;
+  lockedQuestionNumbers?: Array<string | number>;
   onAction: () => void;
   period: string;
   setPeriod: (val: string) => void;
   mobileActiveIndex?: number;
   onMobileActiveIndexChange?: (index: number) => void;
+  focusActiveQuestionSignal?: number;
 };
 
 export default function OmrLayout({
@@ -51,15 +57,23 @@ export default function OmrLayout({
   onChangeAnswer,
   onChangeKind,
   isGraded = false,
+  answersLocked,
+  actionLabel,
+  statusLabel,
+  disabledChoiceMap,
+  lockedQuestionNumbers,
   onAction,
   period,
   setPeriod,
   mobileActiveIndex,
   onMobileActiveIndexChange,
+  focusActiveQuestionSignal,
 }: OmrLayoutProps) {
   
   // 모바일 "한 문제 집중 모드"를 제어하기 위한 포커스 인덱스 상태
   const [internalMobileActiveIndex, setInternalMobileActiveIndex] = useState(0);
+  const activeDesktopSlotRef = useRef<HTMLDivElement | null>(null);
+  const activeMobileCardRef = useRef<HTMLDivElement | null>(null);
   const currentMobileActiveIndex = mobileActiveIndex ?? internalMobileActiveIndex;
   const activeIndex =
     answersList.length === 0
@@ -68,6 +82,26 @@ export default function OmrLayout({
   const activeItem = answersList[activeIndex];
   const [questionCountDraft, setQuestionCountDraft] = useState<string | null>(null);
   const questionCountValue = questionCountDraft ?? (questionCount !== undefined ? String(questionCount) : "");
+  const inputsLocked = answersLocked ?? (mode === "grading" && isGraded);
+  const lockedQuestionSet = useMemo(
+    () => new Set((lockedQuestionNumbers ?? []).map((number) => String(number))),
+    [lockedQuestionNumbers],
+  );
+  const disabledChoicesByQuestion = useMemo(() => {
+    const entries = Object.entries(disabledChoiceMap ?? {}).map(([number, values]) => [
+      String(number),
+      new Set(values.map((value) => String(value))),
+    ] as const);
+    return new Map(entries);
+  }, [disabledChoiceMap]);
+  const isQuestionLocked = useCallback(
+    (questionNumber: number) => inputsLocked || lockedQuestionSet.has(String(questionNumber)),
+    [inputsLocked, lockedQuestionSet],
+  );
+  const getDisabledChoiceSet = useCallback(
+    (questionNumber: number) => disabledChoicesByQuestion.get(String(questionNumber)),
+    [disabledChoicesByQuestion],
+  );
 
   const handleQuestionCountInput = (value: string) => {
     setQuestionCountDraft(value);
@@ -100,6 +134,20 @@ export default function OmrLayout({
     setInternalMobileActiveIndex(next);
   }, [activeIndex, answersList.length, onMobileActiveIndexChange]);
 
+  useEffect(() => {
+    if (!focusActiveQuestionSignal) {
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      const isDesktop = window.matchMedia("(min-width: 768px)").matches;
+      const target = isDesktop ? activeDesktopSlotRef.current : activeMobileCardRef.current;
+      target?.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+    }, 0);
+
+    return () => window.clearTimeout(timeout);
+  }, [activeIndex, focusActiveQuestionSignal]);
+
   // OMR 가로 정렬 다단 구조 가공 (데스크톱 전용)
   const columnCount = Math.ceil(answersList.length / 20);
   const chunkedColumns = Array.from({ length: columnCount }, (_, i) => {
@@ -121,7 +169,7 @@ export default function OmrLayout({
   };
 
   useEffect(() => {
-    if (mode === "grading" && isGraded) {
+    if (inputsLocked) {
       return;
     }
 
@@ -151,6 +199,10 @@ export default function OmrLayout({
         return;
       }
 
+      if (isQuestionLocked(item.number)) {
+        return;
+      }
+
       if (event.key === "Backspace" || event.key === "Delete") {
         event.preventDefault();
         const currentValue = userAnswers[item.number] ?? "";
@@ -163,6 +215,9 @@ export default function OmrLayout({
 
       if (item.kind === "choice" && /^[1-5]$/.test(event.key)) {
         event.preventDefault();
+        if (getDisabledChoiceSet(item.number)?.has(event.key)) {
+          return;
+        }
         onChangeAnswer(item.number, event.key);
         setTimeout(() => {
           moveMobileActiveIndex((prev) => {
@@ -181,7 +236,7 @@ export default function OmrLayout({
 
     window.addEventListener("keydown", handleKeyboardMarking);
     return () => window.removeEventListener("keydown", handleKeyboardMarking);
-  }, [activeIndex, answersList, isGraded, mode, moveMobileActiveIndex, onChangeAnswer, userAnswers]);
+  }, [activeIndex, answersList, getDisabledChoiceSet, inputsLocked, isQuestionLocked, moveMobileActiveIndex, onChangeAnswer, userAnswers]);
 
   // 진행 통계 계산
   const answeredCount = useMemo(() => {
@@ -279,17 +334,25 @@ export default function OmrLayout({
 
             <div className={`border-2 border-dashed ${palette.primary} p-3 text-center bg-white mt-auto`}>
               <p className={`text-[10px] font-bold ${palette.solidText}`}>
-                {mode === "create" ? "정답 데이터 저장" : isGraded ? "채점 완료 상태" : "작성 답안 채점"}
+                {statusLabel ?? (mode === "create" ? "정답 데이터 저장" : isGraded ? "채점 완료 상태" : "작성 답안 채점")}
               </p>
               <button
                 type="button"
                 onClick={onAction}
                 className={`mt-3 w-14 h-14 rounded-full border-2 ${palette.primary} hover:bg-rose-50 flex flex-col items-center justify-center font-black text-[10px] transition cursor-pointer shadow-xs`}
               >
-                <span>{mode === "create" ? "정답지" : "답안"}</span>
-                <span className={`text-[11px] font-extrabold ${palette.solidText}`}>
-                  {mode === "create" ? "저장" : "확인"}
-                </span>
+                {actionLabel ? (
+                  <span className={`px-1 text-center text-[9px] leading-tight ${palette.solidText}`}>
+                    {actionLabel}
+                  </span>
+                ) : (
+                  <>
+                    <span>{mode === "create" ? "정답지" : "답안"}</span>
+                    <span className={`text-[11px] font-extrabold ${palette.solidText}`}>
+                      {mode === "create" ? "저장" : "확인"}
+                    </span>
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -312,9 +375,12 @@ export default function OmrLayout({
                     const isCorrect = userVal.trim() === item.answer.trim();
                     const itemGlobalIndex = colIdx * 20 + itemIdx;
                     const isActive = activeIndex === itemGlobalIndex;
+                    const questionLocked = isQuestionLocked(item.number);
+                    const disabledChoiceSet = getDisabledChoiceSet(item.number);
 
                     return (
                       <div
+                        ref={isActive ? activeDesktopSlotRef : undefined}
                         key={item.number}
                         onClick={() => moveMobileActiveIndex(itemGlobalIndex)}
                         className={`flex items-center justify-between p-1 text-xs gap-1.5 h-[34px] transition cursor-pointer ${
@@ -349,18 +415,21 @@ export default function OmrLayout({
                               {[1, 2, 3, 4, 5].map((val) => {
                                 const valStr = String(val);
                                 const isSelected = userVal === valStr;
+                                const choiceDisabled = Boolean(disabledChoiceSet?.has(valStr));
 
                                 return (
                                   <button
                                     key={val}
                                     type="button"
-                                    disabled={mode === "grading" && isGraded}
+                                    disabled={questionLocked || choiceDisabled}
                                     onClick={() => {
                                       moveMobileActiveIndex(itemGlobalIndex);
                                       onChangeAnswer(item.number, isSelected ? "" : valStr);
                                     }}
                                     className={`w-5.5 h-5.5 rounded-full border flex items-center justify-center text-[9px] font-black transition cursor-pointer ${
-                                      isSelected
+                                      choiceDisabled
+                                        ? "border-gray-300 bg-gray-100 text-gray-400 opacity-60 line-through"
+                                        : isSelected
                                         ? mode === "create"
                                           ? "bg-black border-transparent text-white scale-105"
                                           : `${palette.fillBg} border-transparent text-white`
@@ -376,7 +445,7 @@ export default function OmrLayout({
                             <input
                               type="text"
                               value={userVal}
-                              disabled={mode === "grading" && isGraded}
+                              disabled={questionLocked}
                               placeholder="정답"
                               onFocus={() => moveMobileActiveIndex(itemGlobalIndex)}
                               onChange={(e) => onChangeAnswer(item.number, e.target.value)}
@@ -465,7 +534,10 @@ export default function OmrLayout({
 
         {/* 현재 집중 문항 마킹 카드 */}
         {answersList.length > 0 && (
-          <div className={`border-3 ${palette.primary} bg-white p-4 shadow-sm flex flex-col items-center justify-center relative min-h-[260px]`}>
+          <div
+            ref={activeMobileCardRef}
+            className={`border-3 ${palette.primary} bg-white p-4 shadow-sm flex flex-col items-center justify-center relative min-h-[260px]`}
+          >
             
             {/* 문항 헤더 */}
             <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
@@ -503,15 +575,19 @@ export default function OmrLayout({
                   {[1, 2, 3, 4, 5].map((val) => {
                     const valStr = String(val);
                     const isSelected = (userAnswers[answersList[activeIndex].number] ?? "") === valStr;
+                    const choiceDisabled = Boolean(getDisabledChoiceSet(answersList[activeIndex].number)?.has(valStr));
+                    const questionLocked = isQuestionLocked(answersList[activeIndex].number);
 
                     return (
                       <button
                         key={val}
                         type="button"
-                        disabled={mode === "grading" && isGraded}
+                        disabled={questionLocked || choiceDisabled}
                         onClick={() => handleMobileSelection(answersList[activeIndex].number, isSelected ? "" : valStr)}
                         className={`h-14 border-2 flex items-center justify-center text-lg font-black transition cursor-pointer ${
-                          isSelected
+                          choiceDisabled
+                            ? "border-gray-300 bg-gray-100 text-gray-400 opacity-60 line-through"
+                            : isSelected
                             ? mode === "create"
                               ? "bg-black border-transparent text-white scale-110 shadow-md"
                               : `${palette.fillBg} border-transparent text-white scale-110 shadow-md`
@@ -528,7 +604,7 @@ export default function OmrLayout({
                   <input
                     type="text"
                     value={userAnswers[answersList[activeIndex].number] ?? ""}
-                    disabled={mode === "grading" && isGraded}
+                    disabled={isQuestionLocked(answersList[activeIndex].number)}
                     placeholder="단답 정답 입력"
                     onChange={(e) => onChangeAnswer(answersList[activeIndex].number, e.target.value)}
                     className="h-14 w-full border-2 border-slate-400 bg-slate-50 text-center font-mono text-lg font-bold focus:border-rose-500 focus:outline-hidden"
@@ -553,7 +629,7 @@ export default function OmrLayout({
                 onClick={onAction}
                 className={`h-11 px-2 text-xs font-black text-white ${palette.fillBg} cursor-pointer`}
               >
-                {mode === "create" ? "정답지 저장 💾" : isGraded ? "재채점 실행 🔄" : "즉시 채점 📝"}
+                {actionLabel ?? (mode === "create" ? "정답지 저장 💾" : isGraded ? "재채점 실행 🔄" : "즉시 채점 📝")}
               </button>
 
               <button

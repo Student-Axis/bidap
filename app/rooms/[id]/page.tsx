@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { createRoomExamSession, getRoomDetail } from "@/app/actions";
+import { createRoomExamSession, deleteRoomExamSession, getRoomDetail } from "@/app/actions";
 
 type RoomMember = {
   userId: string;
@@ -43,6 +43,7 @@ type RoomDetail = {
     status: "waiting" | "running" | "finished";
     durationSeconds: number;
     startedAt?: string | null;
+    createdByUserId: string;
     sheetTitle: string;
     purpose?: "workbook" | "mock" | "exam";
     participantCount: number;
@@ -76,6 +77,7 @@ export default function RoomDetailPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [startingSheetId, setStartingSheetId] = useState<number | null>(null);
+  const [deletingSessionId, setDeletingSessionId] = useState<number | null>(null);
 
   const loadRoom = useCallback(async (uid: string, options?: { silent?: boolean }) => {
     const silent = Boolean(options?.silent);
@@ -125,6 +127,22 @@ export default function RoomDetailPage() {
       alert(error instanceof Error ? error.message : "같이 시험보기를 시작하지 못했습니다.");
     } finally {
       setStartingSheetId(null);
+    }
+  };
+
+  const handleDeleteSession = async (session: RoomDetail["sessions"][number]) => {
+    if (!user || deletingSessionId) return;
+    if (!confirm(`"${session.sheetTitle}" 시험보기를 삭제할까요? 대기/시험 진행 기록이 함께 삭제됩니다.`)) return;
+
+    setDeletingSessionId(session.id);
+    try {
+      await deleteRoomExamSession(session.id, user.uid);
+      await loadRoom(user.uid, { silent: true });
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "시험보기를 삭제하지 못했습니다.");
+    } finally {
+      setDeletingSessionId(null);
     }
   };
 
@@ -239,6 +257,16 @@ export default function RoomDetailPage() {
                     >
                       들어가기
                     </button>
+                    {(detail.room.myRole === "owner" || detail.room.myRole === "admin" || session.createdByUserId === user?.uid) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSession(session)}
+                        disabled={deletingSessionId === session.id}
+                        className="mt-2 h-11 w-full border border-[#a8201a] bg-white text-xs font-black text-[#a8201a] disabled:cursor-wait disabled:opacity-45"
+                      >
+                        {deletingSessionId === session.id ? "삭제 중" : "시험보기 삭제"}
+                      </button>
+                    )}
                   </article>
                 ))}
               </div>

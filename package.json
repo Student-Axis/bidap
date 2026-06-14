@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "deploy": "node scripts/deploy.mjs",
+    "version:bump": "node scripts/bump-version.mjs",
     "start": "next start",
     "lint": "eslint"
   },
