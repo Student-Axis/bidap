@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { createRoomExamSession, deleteRoomExamSession, getRoomDetail } from "@/app/actions";
+import BidapSkeleton from "@/components/BidapSkeleton";
 
 type RoomMember = {
   userId: string;
@@ -14,6 +15,9 @@ type RoomMember = {
   answeredCount: number;
   totalCount: number;
   progressPercent: number;
+  correctCount?: number;
+  wrongCount?: number;
+  accuracyPercent?: number | null;
   isOnline?: boolean;
 };
 
@@ -25,6 +29,19 @@ type RoomSheet = {
   purpose?: "workbook" | "mock" | "exam";
   answerCount: number;
   ownerEmail?: string | null;
+  memberProgress?: Array<{
+    userId: string;
+    nickname?: string | null;
+    email?: string | null;
+    role: "owner" | "admin" | "member";
+    answeredCount: number;
+    totalCount: number;
+    progressPercent: number;
+    correctCount?: number;
+    wrongCount?: number;
+    accuracyPercent?: number | null;
+    isOnline?: boolean;
+  }>;
 };
 
 type RoomDetail = {
@@ -68,6 +85,12 @@ function getMemberName(member: Pick<RoomMember, "nickname" | "email">) {
   return member.nickname || member.email || "이름 없음";
 }
 
+function getSheetAverageProgress(sheet: RoomSheet) {
+  const rows = sheet.memberProgress ?? [];
+  if (rows.length === 0) return 0;
+  return Math.round(rows.reduce((sum, member) => sum + member.progressPercent, 0) / rows.length);
+}
+
 export default function RoomDetailPage() {
   const router = useRouter();
   const params = useParams();
@@ -78,12 +101,14 @@ export default function RoomDetailPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [startingSheetId, setStartingSheetId] = useState<number | null>(null);
   const [deletingSessionId, setDeletingSessionId] = useState<number | null>(null);
+  const canViewRoomProgress = detail?.room.myRole === "owner" || detail?.room.myRole === "admin";
 
-  const loadRoom = useCallback(async (uid: string, options?: { silent?: boolean }) => {
+  const loadRoom = useCallback(async (uid: string, options?: { silent?: boolean; background?: boolean }) => {
     const silent = Boolean(options?.silent);
-    if (silent) {
+    const background = Boolean(options?.background);
+    if (silent && !background) {
       setRefreshing(true);
-    } else {
+    } else if (!silent) {
       setLoading(true);
     }
     try {
@@ -91,12 +116,14 @@ export default function RoomDetailPage() {
       setDetail(roomData as unknown as RoomDetail);
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : "방 정보를 불러오지 못했습니다.");
-      router.push("/rooms");
+      if (!background) {
+        alert(error instanceof Error ? error.message : "방 정보를 불러오지 못했습니다.");
+        router.push("/rooms");
+      }
     } finally {
-      if (silent) {
+      if (silent && !background) {
         setRefreshing(false);
-      } else {
+      } else if (!silent) {
         setLoading(false);
       }
     }
@@ -114,6 +141,15 @@ export default function RoomDetailPage() {
 
     return () => unsubscribe();
   }, [loadRoom, router]);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setInterval(() => {
+      void loadRoom(user.uid, { silent: true, background: true });
+    }, 60 * 1000);
+
+    return () => window.clearInterval(timer);
+  }, [loadRoom, user]);
 
   const handleStartTogether = async (sheet: RoomSheet) => {
     if (!user || startingSheetId) return;
@@ -147,11 +183,7 @@ export default function RoomDetailPage() {
   };
 
   if (loading || !detail) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7f8f4] px-4">
-        <p className="text-sm font-black text-[#214832]">방 정보를 불러오는 중...</p>
-      </main>
-    );
+    return <BidapSkeleton variant="stats" rows={5} fullScreen />;
   }
 
   return (
@@ -201,7 +233,9 @@ export default function RoomDetailPage() {
           <section className="border border-[#cfd7cc] bg-white shadow-xs">
             <div className="border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-3 sm:px-4">
               <h2 className="text-base font-black">친구들 풀이 퍼센트</h2>
-              <p className="mt-0.5 text-xs font-bold text-[#667067]">정답률 없이 풀이 진행률만 보여줍니다.</p>
+              <p className="mt-0.5 text-xs font-bold text-[#667067]">
+                {canViewRoomProgress ? "관리자는 진행률과 정답률을 함께 봅니다." : "멤버는 접속 상태만 봅니다."}
+              </p>
             </div>
             <div className="divide-y divide-[#edf0ec]">
               {detail.members.map((member) => (
@@ -213,16 +247,36 @@ export default function RoomDetailPage() {
                         <p className="truncate text-sm font-black">{getMemberName(member)}</p>
                       </div>
                       <p className="mt-1 text-xs font-bold text-[#667067]">
-                        {member.nickname && member.email ? `${member.email} · ` : ""}{getRoleLabel(member.role)} · {member.isOnline ? "라이브" : "오프라인"} · {member.answeredCount}/{member.totalCount}문항
+                        {member.nickname && member.email ? `${member.email} · ` : ""}{getRoleLabel(member.role)} · {member.isOnline ? "라이브" : "오프라인"}
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-sm font-black text-[#214832]">{member.progressPercent}%</span>
+                    {canViewRoomProgress && (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-sm font-black text-[#214832]">{member.progressPercent}%</span>
+                      </div>
+                    )}
+                  </div>
+                  {canViewRoomProgress && (
+                    <div className="mt-2 flex flex-wrap gap-2 text-[11px] font-black">
+                      <span className="rounded-full bg-[#f8fafc] px-2 py-1 text-[#566158]">
+                        진행 {member.answeredCount}/{member.totalCount}
+                      </span>
+                      <span className="rounded-full bg-[#eef6e9] px-2 py-1 text-[#214832]">
+                        정답률 {member.accuracyPercent ?? 0}%
+                      </span>
+                      <span className="rounded-full bg-[#fff1f0] px-2 py-1 text-[#a8201a]">
+                        오답 {member.wrongCount ?? 0}
+                      </span>
+                      <span className="rounded-full bg-[#f8fafc] px-2 py-1 text-[#566158]">
+                        정답 {member.correctCount ?? 0}
+                      </span>
                     </div>
-                  </div>
-                  <div className="mt-2 h-2 overflow-hidden bg-[#e5e9e2]">
-                    <div className="h-full bg-[#214832]" style={{ width: `${member.progressPercent}%` }} />
-                  </div>
+                  )}
+                  {canViewRoomProgress && (
+                    <div className="mt-2 h-2 overflow-hidden bg-[#e5e9e2]">
+                      <div className="h-full bg-[#214832]" style={{ width: `${member.progressPercent}%` }} />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -300,6 +354,37 @@ export default function RoomDetailPage() {
                           {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 없음"} · {sheet.answerCount}문항
                         </p>
                       </div>
+                      {canViewRoomProgress && (
+                        <span className="shrink-0 text-sm font-black text-[#214832]">{getSheetAverageProgress(sheet)}%</span>
+                      )}
+                    </div>
+                    <div className="mt-3 space-y-2 border-y border-[#edf0ec] py-3">
+                      {(sheet.memberProgress ?? []).map((member) => (
+                        <div key={`${sheet.roomSheetId}-${member.userId}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className={`h-2 w-2 shrink-0 rounded-full ${member.isOnline ? "bg-emerald-500" : "bg-[#cfd7cc]"}`} />
+                              <span className="truncate text-xs font-black text-[#17201b]">{getMemberName(member)}</span>
+                            </div>
+                            {canViewRoomProgress && (
+                              <span className="shrink-0 text-xs font-black text-[#214832]">
+                                {member.answeredCount}/{member.totalCount} · {member.progressPercent}%
+                              </span>
+                            )}
+                          </div>
+                          {canViewRoomProgress && (
+                            <div className="mt-1 flex items-center justify-end gap-2 text-[10px] font-black">
+                              <span className="text-[#214832]">정답률 {member.accuracyPercent ?? 0}%</span>
+                              <span className="text-[#a8201a]">오답 {member.wrongCount ?? 0}</span>
+                            </div>
+                          )}
+                          {canViewRoomProgress && (
+                            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#e5e9e2]">
+                              <div className="h-full rounded-full bg-[#214832]" style={{ width: `${member.progressPercent}%` }} />
+                            </div>
+                          )}
+                        </div>
+                      ))}
                     </div>
                     <button
                       type="button"

@@ -8,6 +8,10 @@ type ExtractedAnswer = {
   kind: "choice" | "short";
   confidence: number;
   column: number;
+  unitName?: string;
+  unitIndex?: number;
+  unitRowSpan?: number;
+  isUnitStart?: boolean;
 };
 
 type OmrLayoutProps = {
@@ -27,6 +31,7 @@ type OmrLayoutProps = {
   setQuestionCount?: (val: number) => void;
   answersList: ExtractedAnswer[];
   userAnswers: Record<string | number, string>;
+  gradedAnswers?: Record<string | number, string>;
   onChangeAnswer: (num: number, val: string) => void;
   onChangeKind?: (num: number, kind: "choice" | "short") => void;
   isGraded?: boolean;
@@ -41,6 +46,12 @@ type OmrLayoutProps = {
   mobileActiveIndex?: number;
   onMobileActiveIndexChange?: (index: number) => void;
   focusActiveQuestionSignal?: number;
+  unitMode?: boolean;
+  setUnitMode?: (val: boolean) => void;
+  unitRowCount?: number;
+  setUnitRowCount?: (val: number) => void;
+  unitNames?: string[];
+  setUnitName?: (index: number, val: string) => void;
 };
 
 export default function OmrLayout({
@@ -54,6 +65,7 @@ export default function OmrLayout({
   setQuestionCount,
   answersList,
   userAnswers,
+  gradedAnswers,
   onChangeAnswer,
   onChangeKind,
   isGraded = false,
@@ -68,6 +80,12 @@ export default function OmrLayout({
   mobileActiveIndex,
   onMobileActiveIndexChange,
   focusActiveQuestionSignal,
+  unitMode = false,
+  setUnitMode,
+  unitRowCount,
+  setUnitRowCount,
+  unitNames,
+  setUnitName,
 }: OmrLayoutProps) {
   
   // 모바일 "한 문제 집중 모드"를 제어하기 위한 포커스 인덱스 상태
@@ -81,7 +99,10 @@ export default function OmrLayout({
       : Math.min(currentMobileActiveIndex, answersList.length - 1);
   const activeItem = answersList[activeIndex];
   const [questionCountDraft, setQuestionCountDraft] = useState<string | null>(null);
+  const [unitRowCountDraft, setUnitRowCountDraft] = useState<string | null>(null);
   const questionCountValue = questionCountDraft ?? (questionCount !== undefined ? String(questionCount) : "");
+  const unitRowCountValue = unitRowCountDraft ?? (unitRowCount !== undefined ? String(unitRowCount) : "");
+  const resultAnswers = isGraded && mode === "grading" ? (gradedAnswers ?? userAnswers) : userAnswers;
   const inputsLocked = answersLocked ?? (mode === "grading" && isGraded);
   const lockedQuestionSet = useMemo(
     () => new Set((lockedQuestionNumbers ?? []).map((number) => String(number))),
@@ -119,6 +140,22 @@ export default function OmrLayout({
     setQuestionCountDraft(null);
   };
 
+  const handleUnitRowCountInput = (value: string) => {
+    setUnitRowCountDraft(value);
+    if (!setUnitRowCount || value.trim() === "") {
+      return;
+    }
+
+    const nextCount = Number(value);
+    if (Number.isFinite(nextCount)) {
+      setUnitRowCount(Math.max(1, nextCount));
+    }
+  };
+
+  const restoreUnitRowCountDraft = () => {
+    setUnitRowCountDraft(null);
+  };
+
   const moveMobileActiveIndex = useCallback((nextIndexOrUpdater: number | ((previous: number) => number)) => {
     const rawNext =
       typeof nextIndexOrUpdater === "function"
@@ -153,6 +190,8 @@ export default function OmrLayout({
   const chunkedColumns = Array.from({ length: columnCount }, (_, i) => {
     return answersList.slice(i * 20, (i + 1) * 20);
   });
+  const unitCount = unitMode && unitRowCount ? Math.max(1, Math.ceil(answersList.length / Math.max(1, unitRowCount))) : 0;
+  const displayedUnitNames = Array.from({ length: unitCount }, (_, index) => unitNames?.[index] ?? `${index + 1}단원`);
 
   // 모바일 마킹 시 다음 문항 자동 이동 처리 헬퍼 (Auto-Advance)
   const handleMobileSelection = (itemNum: number, value: string) => {
@@ -175,9 +214,13 @@ export default function OmrLayout({
 
     const handleKeyboardMarking = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (
+      const isFormField =
         target &&
-        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+      const isAnswerInput = target?.dataset.omrAnswerInput === "true";
+      if (
+        isFormField &&
+        !isAnswerInput
       ) {
         return;
       }
@@ -200,6 +243,22 @@ export default function OmrLayout({
       }
 
       if (isQuestionLocked(item.number)) {
+        return;
+      }
+
+      if (mode === "create" && onChangeKind && event.code === "Space") {
+        event.preventDefault();
+        onChangeKind(item.number, item.kind === "choice" ? "short" : "choice");
+        return;
+      }
+
+      if (item.kind === "short" && event.key === "Enter") {
+        event.preventDefault();
+        moveMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1));
+        return;
+      }
+
+      if (isAnswerInput) {
         return;
       }
 
@@ -236,7 +295,7 @@ export default function OmrLayout({
 
     window.addEventListener("keydown", handleKeyboardMarking);
     return () => window.removeEventListener("keydown", handleKeyboardMarking);
-  }, [activeIndex, answersList, getDisabledChoiceSet, inputsLocked, isQuestionLocked, moveMobileActiveIndex, onChangeAnswer, userAnswers]);
+  }, [activeIndex, answersList, getDisabledChoiceSet, inputsLocked, isQuestionLocked, mode, moveMobileActiveIndex, onChangeAnswer, onChangeKind, userAnswers]);
 
   // 진행 통계 계산
   const answeredCount = useMemo(() => {
@@ -327,8 +386,52 @@ export default function OmrLayout({
                   키보드 마킹: {activeItem.number}번
                 </p>
                 <p className="mt-1 text-[9px] font-semibold text-slate-500">
-                  숫자 1~5 입력 · 방향키 이동 · Backspace 삭제
+                  숫자 1~5 입력 · Space 전환 · Enter 다음 · 방향키 이동
                 </p>
+              </div>
+            )}
+
+            {mode === "create" && setUnitMode && setUnitRowCount && setUnitName && (
+              <div className="border border-gray-400 bg-white p-2">
+                <label className="flex cursor-pointer items-center justify-between gap-2">
+                  <span className={`text-[10px] font-black ${palette.solidText}`}>단원 기능</span>
+                  <input
+                    type="checkbox"
+                    checked={unitMode}
+                    onChange={(event) => setUnitMode(event.target.checked)}
+                    className="h-4 w-4 cursor-pointer accent-[#214832]"
+                  />
+                </label>
+
+                {unitMode && (
+                  <div className="mt-2 space-y-2 border-t border-gray-200 pt-2">
+                    <label className="grid grid-cols-[68px_1fr] items-center gap-2 text-[10px] font-bold text-gray-600">
+                      세로 개수
+                      <input
+                        type="number"
+                        min={1}
+                        value={unitRowCountValue}
+                        onChange={(event) => handleUnitRowCountInput(event.target.value)}
+                        onBlur={restoreUnitRowCountDraft}
+                        className="h-8 border border-gray-300 bg-slate-50 text-center font-mono text-xs font-black"
+                      />
+                    </label>
+                    <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
+                      {displayedUnitNames.map((name, index) => (
+                        <label key={index} className="grid grid-cols-[42px_1fr] items-center gap-1 text-[10px] font-bold text-gray-600">
+                          {index + 1}단원
+                          <input
+                            type="text"
+                            value={name}
+                            onChange={(event) => setUnitName(index, event.target.value)}
+                            className="h-8 border border-gray-300 bg-slate-50 px-2 text-xs font-black text-gray-800"
+                            placeholder={`${index + 1}단원`}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -372,27 +475,38 @@ export default function OmrLayout({
                 <div className="divide-y divide-gray-200 flex-1">
                   {colAnswers.map((item, itemIdx) => {
                     const userVal = userAnswers[item.number] ?? "";
-                    const isCorrect = userVal.trim() === item.answer.trim();
+                    const resultVal = resultAnswers[item.number] ?? resultAnswers[String(item.number)] ?? "";
+                    const isCorrect = resultVal.trim() === item.answer.trim();
                     const itemGlobalIndex = colIdx * 20 + itemIdx;
                     const isActive = activeIndex === itemGlobalIndex;
                     const questionLocked = isQuestionLocked(item.number);
                     const disabledChoiceSet = getDisabledChoiceSet(item.number);
+                    const showUnitLabel = mode === "create" && unitMode && item.isUnitStart && item.unitName;
 
                     return (
-                      <div
-                        ref={isActive ? activeDesktopSlotRef : undefined}
-                        key={item.number}
-                        onClick={() => moveMobileActiveIndex(itemGlobalIndex)}
-                        className={`flex items-center justify-between p-1 text-xs gap-1.5 h-[34px] transition cursor-pointer ${
-                          isActive ? "ring-2 ring-[#214832] ring-inset" : ""
-                        } ${
-                          isGraded
-                            ? isCorrect
-                              ? "bg-emerald-50"
-                              : "bg-rose-50"
-                            : "bg-white hover:bg-slate-50"
-                        }`}
-                      >
+                      <div key={item.number}>
+                        {showUnitLabel && (
+                          <div className="flex items-center gap-2 border-b border-[#dfe4dc] bg-[#eef6e9] px-2 py-1">
+                            <span className="h-4 w-1 rounded-full bg-[#214832]" />
+                            <span className="truncate text-[10px] font-black text-[#214832]">{item.unitName}</span>
+                            <span className="shrink-0 text-[9px] font-bold text-[#667067]">
+                              {item.number}~{Math.min(item.number + Math.max(1, Number(item.unitRowSpan ?? 1)) - 1, answersList[answersList.length - 1]?.number ?? item.number)}번
+                            </span>
+                          </div>
+                        )}
+                        <div
+                          ref={isActive ? activeDesktopSlotRef : undefined}
+                          onClick={() => moveMobileActiveIndex(itemGlobalIndex)}
+                          className={`flex items-center justify-between p-1 text-xs gap-1.5 h-[34px] transition cursor-pointer ${
+                            isActive ? "ring-2 ring-[#214832] ring-inset" : ""
+                          } ${
+                            isGraded
+                              ? isCorrect
+                                ? "bg-emerald-50"
+                                : "bg-rose-50"
+                              : "bg-white hover:bg-slate-50"
+                          }`}
+                        >
                         <div className="flex flex-col items-center justify-center w-8 text-[10px] shrink-0">
                           <span className={`font-black ${palette.solidText}`}>{item.number}</span>
                           {mode === "create" && onChangeKind && (
@@ -444,6 +558,7 @@ export default function OmrLayout({
                           ) : (
                             <input
                               type="text"
+                              data-omr-answer-input="true"
                               value={userVal}
                               disabled={questionLocked}
                               placeholder="정답"
@@ -470,6 +585,7 @@ export default function OmrLayout({
                           ) : (
                             <span className="text-gray-300">-</span>
                           )}
+                        </div>
                         </div>
                       </div>
                     );
@@ -529,6 +645,49 @@ export default function OmrLayout({
                 </div>
               )}
             </div>
+
+            {setUnitMode && setUnitRowCount && setUnitName && (
+              <div className="border-t border-gray-200 pt-3">
+                <label className="flex h-11 items-center justify-between border border-slate-300 bg-slate-50 px-3">
+                  <span className="text-xs font-black text-slate-700">단원 기능 켜기</span>
+                  <input
+                    type="checkbox"
+                    checked={unitMode}
+                    onChange={(event) => setUnitMode(event.target.checked)}
+                    className="h-5 w-5 accent-[#214832]"
+                  />
+                </label>
+                {unitMode && (
+                  <div className="mt-2 space-y-2">
+                    <label className="grid grid-cols-[84px_1fr] items-center gap-2 text-xs font-black text-slate-600">
+                      세로 개수
+                      <input
+                        type="number"
+                        min={1}
+                        value={unitRowCountValue}
+                        onChange={(event) => handleUnitRowCountInput(event.target.value)}
+                        onBlur={restoreUnitRowCountDraft}
+                        className="h-10 border border-gray-300 bg-slate-50 text-center text-base font-black"
+                      />
+                    </label>
+                    <div className="grid max-h-36 gap-2 overflow-y-auto pr-1">
+                      {displayedUnitNames.map((name, index) => (
+                        <label key={index} className="grid grid-cols-[64px_1fr] items-center gap-2 text-xs font-black text-slate-600">
+                          {index + 1}단원
+                          <input
+                            type="text"
+                            value={name}
+                            onChange={(event) => setUnitName(index, event.target.value)}
+                            placeholder={`${index + 1}단원`}
+                            className="h-10 border border-gray-300 bg-slate-50 px-3 text-sm font-black text-slate-800"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -541,7 +700,12 @@ export default function OmrLayout({
             
             {/* 문항 헤더 */}
             <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-              <span className={`text-base font-black ${palette.solidText}`}>{answersList[activeIndex].number}번 문항</span>
+              <div className="min-w-0">
+                {mode === "create" && unitMode && answersList[activeIndex].unitName && (
+                  <p className="truncate text-[11px] font-black text-[#214832]">{answersList[activeIndex].unitName}</p>
+                )}
+                <span className={`text-base font-black ${palette.solidText}`}>{answersList[activeIndex].number}번 문항</span>
+              </div>
               {mode === "create" && onChangeKind && (
                 <button
                   type="button"
@@ -560,7 +724,7 @@ export default function OmrLayout({
             {/* 마킹 카드 알리미 뱃지 (채점 완료 모드일 때 큼직하게 표출) */}
             {isGraded && mode === "grading" && (
               <div className="absolute top-12 right-3 font-black">
-                {userAnswers[answersList[activeIndex].number]?.trim() === answersList[activeIndex].answer.trim() ? (
+                {String(resultAnswers[answersList[activeIndex].number] ?? resultAnswers[String(answersList[activeIndex].number)] ?? "").trim() === answersList[activeIndex].answer.trim() ? (
                   <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300 text-xs">O 정답</span>
                 ) : (
                   <span className="text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-300 text-xs">X 오답</span>
@@ -603,6 +767,7 @@ export default function OmrLayout({
                 <div className="w-full max-w-xs">
                   <input
                     type="text"
+                    data-omr-answer-input="true"
                     value={userAnswers[answersList[activeIndex].number] ?? ""}
                     disabled={isQuestionLocked(answersList[activeIndex].number)}
                     placeholder="단답 정답 입력"
@@ -650,8 +815,9 @@ export default function OmrLayout({
           <div className="grid grid-cols-8 gap-2 max-h-[190px] overflow-y-auto pr-1 min-[420px]:grid-cols-10">
             {answersList.map((item, idx) => {
               const val = userAnswers[item.number] ?? "";
+              const resultVal = resultAnswers[item.number] ?? resultAnswers[String(item.number)] ?? "";
               const isFilled = val.trim() !== "";
-              const isCorrect = val.trim() === item.answer.trim();
+              const isCorrect = resultVal.trim() === item.answer.trim();
               const isCurrent = activeIndex === idx;
 
               return (

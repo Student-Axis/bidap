@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { getUserProfile, getUserSheets, updateUserNickname } from "@/app/actions";
+import BidapSkeleton from "@/components/BidapSkeleton";
 
 type UserProfile = {
   id: string;
@@ -103,11 +104,7 @@ export default function MyPage() {
   };
 
   if (loading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7f8f4] px-4 text-[#17201b]">
-        <p className="border border-[#cfd7cc] bg-white px-5 py-4 text-sm font-black">내 정보를 불러오는 중...</p>
-      </main>
-    );
+    return <BidapSkeleton variant="profile" fullScreen />;
   }
 
   return (

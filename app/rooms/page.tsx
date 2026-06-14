@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { createStudyRoom, getUserRooms, joinRoomByToken } from "@/app/actions";
+import BidapSkeleton from "@/components/BidapSkeleton";
 
 type StudyRoom = {
   id: number;
@@ -42,16 +43,23 @@ export default function RoomsPage() {
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [modalMode, setModalMode] = useState<"create" | "join" | null>(null);
 
-  const loadRooms = useCallback(async (uid: string) => {
-    setLoading(true);
+  const loadRooms = useCallback(async (uid: string, options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const rows = await getUserRooms(uid);
       setRooms(rows as StudyRoom[]);
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : "방 목록을 불러오지 못했습니다.");
+      if (!silent) {
+        alert(error instanceof Error ? error.message : "방 목록을 불러오지 못했습니다.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -74,6 +82,15 @@ export default function RoomsPage() {
 
     return () => unsubscribe();
   }, [loadRooms, router]);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setInterval(() => {
+      void loadRooms(user.uid, { silent: true });
+    }, 60 * 1000);
+
+    return () => window.clearInterval(timer);
+  }, [loadRooms, user]);
 
   const handleCreate = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -139,7 +156,7 @@ export default function RoomsPage() {
           </div>
 
           {loading ? (
-            <p className="p-8 text-center text-xs font-bold text-[#667067]">방 목록을 불러오는 중...</p>
+            <BidapSkeleton variant="list" rows={3} />
           ) : rooms.length === 0 ? (
             <p className="p-8 text-center text-xs font-bold text-[#667067]">아직 참여 중인 방이 없습니다.</p>
           ) : (

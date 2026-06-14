@@ -10,6 +10,7 @@ import {
 } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { syncUserSession } from "@/app/actions";
+import BidapLoading from "@/components/BidapLoading";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -57,11 +58,7 @@ export default function LoginPage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-[#f7f8f4] flex items-center justify-center">
-        <p className="text-sm font-semibold text-[#3d7655] animate-pulse">로그인 인증 상태 확인 중...</p>
-      </div>
-    );
+    return <BidapLoading message="로그인 상태를 확인하는 중..." />;
   }
 
   return (

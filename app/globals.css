@@ -3,6 +3,7 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  color-scheme: light;
 }
 
 @theme inline {
@@ -14,8 +15,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #f7f8f4;
+    --foreground: #17201b;
   }
 }
 
@@ -32,6 +33,148 @@ select {
   font: inherit;
 }
 
+button,
+input,
+textarea,
+select {
+  border-radius: 14px;
+}
+
+input,
+textarea,
+select {
+  color: #17201b;
+  background-color: #ffffff;
+  caret-color: #214832;
+}
+
+textarea {
+  border-radius: 18px;
+}
+
+article[class*="border"],
+aside[class*="border"],
+form[class*="border"],
+section[class*="border"][class*="bg-white"],
+div[class*="shadow-xs"],
+div[class*="shadow-sm"],
+div[class*="shadow-xl"] {
+  border-radius: 22px;
+}
+
+div[class*="border"][class*="bg-[#fbfcfa]"],
+div[class*="border"][class*="bg-[#f8fafc]"],
+span[class*="border"],
+label[class*="border"] {
+  border-radius: 14px;
+}
+
+header[class*="bg-white"] {
+  box-shadow: 0 1px 0 rgba(33, 72, 50, 0.06);
+}
+
+article[class*="border"],
+aside[class*="border"],
+form[class*="border"],
+section[class*="border"][class*="bg-white"],
+div[class*="shadow-xs"] {
+  box-shadow: 0 10px 30px rgba(23, 32, 27, 0.045);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #8a948c;
+  opacity: 1;
+}
+
+select option {
+  color: #17201b;
+  background-color: #ffffff;
+}
+
+input:disabled,
+textarea:disabled,
+select:disabled {
+  color: #8a948c;
+  -webkit-text-fill-color: #8a948c;
+  background-color: #f4f6f2;
+  opacity: 1;
+}
+
+.bidap-mascot-float {
+  animation: bidap-mascot-float 1.6s ease-in-out infinite;
+}
+
+.bidap-loading-card {
+  animation: bidap-loading-pop 280ms ease-out both;
+}
+
+.bidap-loading-dot {
+  animation: bidap-loading-dot 1s ease-in-out infinite;
+}
+
+.bidap-loading-dot:nth-child(2) {
+  animation-delay: 140ms;
+}
+
+.bidap-loading-dot:nth-child(3) {
+  animation-delay: 280ms;
+}
+
+.bidap-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(90deg, #edf2ea 0%, #f7faf5 48%, #edf2ea 100%);
+  background-size: 220% 100%;
+  animation: bidap-skeleton-shimmer 1.25s ease-in-out infinite;
+}
+
+@keyframes bidap-mascot-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-1deg);
+  }
+
+  50% {
+    transform: translateY(-8px) rotate(1.5deg);
+  }
+}
+
+@keyframes bidap-loading-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bidap-loading-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+
+  50% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes bidap-skeleton-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+
+  100% {
+    background-position: -120% 0;
+  }
+}
+
 button {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
@@ -42,7 +185,7 @@ button:not(:disabled) {
 }
 
 button:not(:disabled):active {
-  transform: translateY(1px);
+  transform: translateY(1px) scale(0.99);
 }
 
 button:disabled,
@@ -59,14 +202,14 @@ button:not(:disabled)[class*="bg-white"][class*="border"]:not([class*="text-[#a8
   background-color: #ffffff !important;
   border-color: #214832 !important;
   color: #214832 !important;
-  box-shadow: none;
+  box-shadow: 0 6px 18px rgba(33, 72, 50, 0.08);
 }
 
 button:not(:disabled)[class*="bg-[#eef6e9]"] {
   background-color: #e1f4df !important;
   border-color: #214832 !important;
   color: #173722 !important;
-  box-shadow: none;
+  box-shadow: 0 6px 18px rgba(33, 72, 50, 0.08);
 }
 
 button:not(:disabled)[class*="text-[#a8201a]"],
@@ -90,6 +233,7 @@ textarea:focus-visible {
   z-index: 70;
   right: max(16px, env(safe-area-inset-right));
   bottom: calc(112px + env(safe-area-inset-bottom));
+  box-shadow: 0 16px 34px rgba(33, 72, 50, 0.22);
 }
 
 .bidap-dashboard-fab {
@@ -97,6 +241,7 @@ textarea:focus-visible {
   z-index: 70;
   right: max(16px, env(safe-area-inset-right));
   bottom: calc(112px + env(safe-area-inset-bottom));
+  box-shadow: 0 16px 34px rgba(33, 72, 50, 0.22);
 }
 
 .bidap-room-action-menu {
@@ -104,6 +249,7 @@ textarea:focus-visible {
   z-index: 70;
   right: max(16px, env(safe-area-inset-right));
   bottom: calc(188px + env(safe-area-inset-bottom));
+  border-radius: 26px;
 }
 
 @media (min-width: 640px) {

@@ -5,7 +5,7 @@ import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
 let ensureTablesPromise: Promise<void> | null = null;
-const SCHEMA_VERSION = "2026-06-11-room-live-exams-v2";
+const SCHEMA_VERSION = "2026-06-14-fast-loading-v1";
 
 type StoredAnswer = {
   number: number;
@@ -13,6 +13,10 @@ type StoredAnswer = {
   kind: "choice" | "short";
   confidence: number;
   column: number;
+  unitName?: string;
+  unitIndex?: number;
+  unitRowSpan?: number;
+  isUnitStart?: boolean;
 };
 
 type SheetPurpose = "workbook" | "mock" | "exam";
@@ -231,6 +235,17 @@ async function setupTables() {
       applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
   `;
+
+  const migrationRows = await sql`
+    SELECT version
+    FROM schema_migrations
+    WHERE version = ${SCHEMA_VERSION}
+    LIMIT 1
+  `;
+
+  if (migrationRows.length > 0) {
+    return;
+  }
 
   await sql`
     CREATE TABLE IF NOT EXISTS users (
@@ -509,6 +524,24 @@ async function setupTables() {
   `;
 
   await sql`
+    CREATE TABLE IF NOT EXISTS room_list_cache (
+      user_id VARCHAR(128) NOT NULL,
+      room_id INTEGER NOT NULL,
+      room_name VARCHAR(255) NOT NULL,
+      invite_token VARCHAR(64) NOT NULL,
+      owner_user_id VARCHAR(128) NOT NULL,
+      role VARCHAR(20) NOT NULL,
+      member_count INTEGER DEFAULT 0,
+      sheet_count INTEGER DEFAULT 0,
+      room_created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (user_id, room_id),
+      CONSTRAINT fk_room_cache_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      CONSTRAINT fk_room_cache_room FOREIGN KEY (room_id) REFERENCES study_rooms(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
     CREATE TABLE IF NOT EXISTS room_sheets (
       id SERIAL PRIMARY KEY,
       room_id INTEGER NOT NULL,
@@ -580,6 +613,11 @@ async function setupTables() {
   await sql`
     CREATE INDEX IF NOT EXISTS idx_room_members_user_id
     ON room_members (user_id);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_room_list_cache_user_created
+    ON room_list_cache (user_id, room_created_at DESC);
   `;
 
   await sql`
@@ -745,7 +783,6 @@ export async function getUserSheets(userId: string) {
       s.columns,
       s.answers,
       s.warnings,
-      s.ocr_text as "ocrText",
       CASE
         WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
         WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
@@ -1191,178 +1228,6 @@ async function assertSheetAccessible(sql: ReturnType<typeof getDb>, userId: stri
   }
 
   return rows[0];
-}
-
-export async function createWrongOnlyAnswerSheet(userId: string, sheetId: number) {
-  await ensureTables();
-  const sql = getDb();
-  const sheet = await assertSheetAccessible(sql, userId, sheetId);
-  const sourceAnswers = parseStoredAnswers(sheet.answers);
-
-  if (sourceAnswers.length === 0) {
-    throw new Error("오답 정답지를 만들 원본 문항이 없습니다.");
-  }
-
-  const progressId = `${userId}_${sheetId}`;
-  const [progressRows, wrongAttemptRows] = await Promise.all([
-    sql`
-      SELECT user_answers as "userAnswers"
-      FROM user_progress
-      WHERE id = ${progressId}
-      LIMIT 1
-    `,
-    sql`
-      SELECT DISTINCT question_number as "questionNumber"
-      FROM answer_attempts
-      WHERE user_id = ${userId}
-        AND sheet_id = ${sheetId}
-        AND is_correct = false
-    `,
-  ]);
-
-  const userAnswers = parseUserAnswers(progressRows[0]?.userAnswers);
-  const answerByNumber = new Map(sourceAnswers.map((answer) => [Number(answer.number), answer]));
-  const wrongNumbers = new Set<number>();
-
-  for (const answer of sourceAnswers) {
-    const selected = String(userAnswers[String(answer.number)] ?? userAnswers[answer.number] ?? "").trim();
-    if (selected && selected !== answer.answer.trim()) {
-      wrongNumbers.add(Number(answer.number));
-    }
-  }
-
-  for (const row of wrongAttemptRows) {
-    const questionNumber = Number(row.questionNumber);
-    const answer = answerByNumber.get(questionNumber);
-    if (!answer) continue;
-
-    const selected = String(userAnswers[String(questionNumber)] ?? userAnswers[questionNumber] ?? "").trim();
-    if (selected !== answer.answer.trim()) {
-      wrongNumbers.add(questionNumber);
-    }
-  }
-
-  const wrongAnswers = sourceAnswers
-    .filter((answer) => wrongNumbers.has(Number(answer.number)))
-    .sort((left, right) => Number(left.number) - Number(right.number));
-
-  if (wrongAnswers.length === 0) {
-    throw new Error("오답만 풀기로 만들 문항이 없습니다. 먼저 틀린 문제를 기록해 주세요.");
-  }
-
-  const columns = Math.max(1, Math.ceil(wrongAnswers.length / 20));
-  const answers = wrongAnswers.map((answer, index) => ({
-    ...answer,
-    column: Math.floor(index / 20) + 1,
-  }));
-  const sourceTitle = String(sheet.title ?? "정답지");
-  const title = `[오답] ${sourceTitle}`.slice(0, 255);
-  const pageLabel = `${String(sheet.page_label ?? "문제집")} 오답 ${wrongAnswers.length}문항`.slice(0, 50);
-  const defaultScorePoints =
-    sheet.default_score_points && typeof sheet.default_score_points === "object" && !Array.isArray(sheet.default_score_points)
-      ? Object.fromEntries(
-          wrongAnswers
-            .map((answer) => {
-              const score = (sheet.default_score_points as Record<string, unknown>)[String(answer.number)];
-              return [answer.number, Number(score)];
-            })
-            .filter(([, score]) => Number.isFinite(score)),
-        )
-      : null;
-
-  const result = await sql`
-    INSERT INTO answer_sheets (
-      title,
-      page_label,
-      columns,
-      answers,
-      warnings,
-      ocr_text,
-      purpose,
-      mock_subject,
-      default_score_points,
-      user_id
-    )
-    VALUES (
-      ${title},
-      ${pageLabel},
-      ${columns},
-      ${JSON.stringify(answers)},
-      ${JSON.stringify([
-        `${sourceTitle}에서 오답 ${wrongAnswers.length}문항만 모아 자동 생성했습니다.`,
-        "원본 문항 번호를 유지합니다.",
-      ])},
-      NULL,
-      'workbook',
-      ${sheet.mock_subject ?? null},
-      ${defaultScorePoints ? JSON.stringify(defaultScorePoints) : null},
-      ${userId}
-    )
-    RETURNING id, title, page_label as "pageLabel", answers, purpose, created_at as "createdAt"
-  `;
-
-  const wrongOnlySheetId = Number(result[0].id);
-  let groupId: number | null = null;
-
-  if (String(sheet.userId ?? "") === userId) {
-    const existingGroups = await sql`
-      SELECT
-        g.id,
-        COALESCE(MAX(items.sort_order), -1)::int + 1 as "nextSortOrder"
-      FROM answer_sheet_groups g
-      JOIN answer_sheet_group_items source_item
-        ON source_item.group_id = g.id AND source_item.sheet_id = ${sheetId}
-      LEFT JOIN answer_sheet_group_items items
-        ON items.group_id = g.id
-      WHERE g.user_id = ${userId}
-      GROUP BY g.id
-      ORDER BY g.id DESC
-      LIMIT 1
-    `;
-
-    if (existingGroups.length > 0) {
-      groupId = Number(existingGroups[0].id);
-      await sql`
-        INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
-        VALUES (${groupId}, ${wrongOnlySheetId}, ${Number(existingGroups[0].nextSortOrder ?? 1)})
-        ON CONFLICT (group_id, sheet_id) DO UPDATE
-        SET sort_order = EXCLUDED.sort_order
-      `;
-    } else {
-      const groupName = normalizeGroupName(`${sourceTitle} 오답 모음`.slice(0, 60));
-      const groupRows = await sql`
-        INSERT INTO answer_sheet_groups (name, user_id)
-        VALUES (${groupName}, ${userId})
-        RETURNING id
-      `;
-      groupId = Number(groupRows[0].id);
-
-      await sql`
-        INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
-        VALUES (${groupId}, ${Number(sheet.id)}, 0)
-        ON CONFLICT (group_id, sheet_id) DO UPDATE
-        SET sort_order = EXCLUDED.sort_order
-      `;
-
-      await sql`
-        INSERT INTO answer_sheet_group_items (group_id, sheet_id, sort_order)
-        VALUES (${groupId}, ${wrongOnlySheetId}, 1)
-        ON CONFLICT (group_id, sheet_id) DO UPDATE
-        SET sort_order = EXCLUDED.sort_order
-      `;
-    }
-  }
-
-  const row = result[0];
-  return {
-    id: Number(row.id),
-    title: String(row.title),
-    pageLabel: String(row.pageLabel),
-    answers: row.answers as StoredAnswer[],
-    purpose: String(row.purpose) as SheetPurpose,
-    createdAt: row.createdAt as string,
-    groupId,
-  };
 }
 
 export async function recordAnswerAttempt(data: {
@@ -1860,6 +1725,24 @@ export async function getAdminStatus(adminEmail: string | null) {
   return { isAdmin: await isAdminEmail(adminEmail) };
 }
 
+export async function getDashboardBootstrap(userId: string, email: string | null) {
+  await ensureTables();
+
+  const [sheets, groups, profile, adminStatus] = await Promise.all([
+    getUserSheets(userId),
+    getUserSheetGroups(userId),
+    getUserProfile(userId, email),
+    getAdminStatus(email),
+  ]);
+
+  return {
+    sheets,
+    groups,
+    profile,
+    isAdmin: adminStatus.isAdmin,
+  };
+}
+
 export async function getAdminSummary(adminEmail: string | null) {
   await assertAdminEmail(adminEmail);
   const sql = getDb();
@@ -2283,6 +2166,81 @@ async function assertRoomRole(roomId: number, userId: string, allowedRoles: stri
   return role;
 }
 
+async function refreshRoomListCache(sql: ReturnType<typeof getDb>, roomId: number) {
+  await sql`
+    INSERT INTO room_list_cache (
+      user_id,
+      room_id,
+      room_name,
+      invite_token,
+      owner_user_id,
+      role,
+      member_count,
+      sheet_count,
+      room_created_at,
+      updated_at
+    )
+    SELECT
+      rm.user_id,
+      r.id,
+      r.name,
+      r.invite_token,
+      r.owner_user_id,
+      rm.role,
+      (
+        SELECT COUNT(*)::int
+        FROM room_members member_count
+        WHERE member_count.room_id = r.id
+      ),
+      (
+        SELECT COUNT(*)::int
+        FROM room_sheets sheet_count
+        WHERE sheet_count.room_id = r.id
+      ),
+      r.created_at,
+      CURRENT_TIMESTAMP
+    FROM study_rooms r
+    JOIN room_members rm ON rm.room_id = r.id
+    WHERE r.id = ${roomId}
+    ON CONFLICT (user_id, room_id) DO UPDATE
+    SET room_name = EXCLUDED.room_name,
+        invite_token = EXCLUDED.invite_token,
+        owner_user_id = EXCLUDED.owner_user_id,
+        role = EXCLUDED.role,
+        member_count = EXCLUDED.member_count,
+        sheet_count = EXCLUDED.sheet_count,
+        room_created_at = EXCLUDED.room_created_at,
+        updated_at = CURRENT_TIMESTAMP
+  `;
+
+  await sql`
+    DELETE FROM room_list_cache cache
+    WHERE cache.room_id = ${roomId}
+      AND NOT EXISTS (
+        SELECT 1
+        FROM room_members rm
+        WHERE rm.room_id = cache.room_id
+          AND rm.user_id = cache.user_id
+      )
+  `;
+}
+
+async function backfillMissingRoomListCache(sql: ReturnType<typeof getDb>, userId: string) {
+  const missingRows = await sql`
+    SELECT rm.room_id as "roomId"
+    FROM room_members rm
+    LEFT JOIN room_list_cache cache
+      ON cache.room_id = rm.room_id
+      AND cache.user_id = rm.user_id
+    WHERE rm.user_id = ${userId}
+      AND cache.room_id IS NULL
+  `;
+
+  for (const row of missingRows) {
+    await refreshRoomListCache(sql, Number(row.roomId));
+  }
+}
+
 export async function createStudyRoom(userId: string, email: string | null, name: string) {
   await ensureTables();
   const sql = getDb();
@@ -2311,6 +2269,8 @@ export async function createStudyRoom(userId: string, email: string | null, name
     SET role = 'owner'
   `;
 
+  await refreshRoomListCache(sql, Number(result[0].id));
+
   return result[0];
 }
 
@@ -2318,22 +2278,21 @@ export async function getUserRooms(userId: string) {
   await ensureTables();
   const sql = getDb();
 
+  await backfillMissingRoomListCache(sql, userId);
+
   return sql`
     SELECT
-      r.id,
-      r.name,
-      r.invite_token as "inviteToken",
-      r.owner_user_id as "ownerUserId",
-      r.created_at as "createdAt",
-      rm.role,
-      COUNT(DISTINCT m.user_id)::int as "memberCount",
-      COUNT(DISTINCT rs.id)::int as "sheetCount"
-    FROM study_rooms r
-    JOIN room_members rm ON rm.room_id = r.id AND rm.user_id = ${userId}
-    LEFT JOIN room_members m ON m.room_id = r.id
-    LEFT JOIN room_sheets rs ON rs.room_id = r.id
-    GROUP BY r.id, rm.role
-    ORDER BY r.created_at DESC
+      room_id as id,
+      room_name as name,
+      invite_token as "inviteToken",
+      owner_user_id as "ownerUserId",
+      room_created_at as "createdAt",
+      role,
+      member_count as "memberCount",
+      sheet_count as "sheetCount"
+    FROM room_list_cache
+    WHERE user_id = ${userId}
+    ORDER BY room_created_at DESC
   `;
 }
 
@@ -2365,6 +2324,8 @@ export async function joinRoomByToken(token: string, userId: string, email: stri
     VALUES (${rooms[0].id}, ${userId}, 'member')
     ON CONFLICT (room_id, user_id) DO NOTHING
   `;
+
+  await refreshRoomListCache(sql, Number(rooms[0].id));
 
   return rooms[0];
 }
@@ -2473,27 +2434,100 @@ export async function getRoomDetail(roomId: number, userId: string) {
     const answers = Array.isArray(sheet.answers) ? sheet.answers : [];
     return sum + answers.length;
   }, 0);
+  const canViewAccuracy = roomRows[0]?.myRole === "owner" || roomRows[0]?.myRole === "admin";
+
+  const sheetQuestionCountById = new Map<string, number>();
+  const sheetAnswersById = new Map<string, StoredAnswer[]>();
+  sheetRows.forEach((sheet) => {
+    const answers = Array.isArray(sheet.answers) ? (sheet.answers as StoredAnswer[]) : [];
+    sheetQuestionCountById.set(String(sheet.id), answers.length);
+    sheetAnswersById.set(String(sheet.id), answers);
+  });
 
   const progressByUser = new Map<string, number>();
+  const progressBySheetUser = new Map<string, number>();
+  const accuracyByUser = new Map<string, { answeredCount: number; correctCount: number }>();
+  const accuracyBySheetUser = new Map<string, { correctCount: number; wrongCount: number; accuracyPercent: number | null }>();
   progressRows.forEach((row) => {
     const userAnswers = (row.userAnswers ?? {}) as Record<string, string>;
     const answeredCount = Object.values(userAnswers).filter((value) => String(value ?? "").trim() !== "").length;
     progressByUser.set(String(row.userId), (progressByUser.get(String(row.userId)) ?? 0) + answeredCount);
+    progressBySheetUser.set(`${row.sheetId}:${row.userId}`, answeredCount);
+
+    if (canViewAccuracy) {
+      const answers = sheetAnswersById.get(String(row.sheetId)) ?? [];
+      const score = calculateSheetScore(answers, userAnswers);
+      const wrongCount = Math.max(0, score.answeredCount - score.correctCount);
+      const accuracyPercent = score.answeredCount > 0 ? Math.round((score.correctCount / score.answeredCount) * 100) : null;
+      const currentAccuracy = accuracyByUser.get(String(row.userId)) ?? { answeredCount: 0, correctCount: 0 };
+      accuracyByUser.set(String(row.userId), {
+        answeredCount: currentAccuracy.answeredCount + score.answeredCount,
+        correctCount: currentAccuracy.correctCount + score.correctCount,
+      });
+      accuracyBySheetUser.set(`${row.sheetId}:${row.userId}`, {
+        correctCount: score.correctCount,
+        wrongCount,
+        accuracyPercent,
+      });
+    }
   });
 
   const members = memberRows.map((member) => {
     const answered = progressByUser.get(String(member.userId)) ?? 0;
-    const progressPercent = totalQuestions > 0 ? Math.round((answered / totalQuestions) * 100) : 0;
-    return { ...member, answeredCount: answered, totalCount: totalQuestions, progressPercent };
+    const visibleAnswered = canViewAccuracy ? answered : 0;
+    const progressPercent = totalQuestions > 0 ? Math.round((visibleAnswered / totalQuestions) * 100) : 0;
+    const accuracy = accuracyByUser.get(String(member.userId));
+    const accuracyPercent =
+      canViewAccuracy && accuracy && accuracy.answeredCount > 0
+        ? Math.round((accuracy.correctCount / accuracy.answeredCount) * 100)
+        : null;
+    return {
+      ...member,
+      answeredCount: visibleAnswered,
+      totalCount: canViewAccuracy ? totalQuestions : 0,
+      progressPercent,
+      ...(canViewAccuracy
+        ? {
+            correctCount: accuracy?.correctCount ?? 0,
+            wrongCount: Math.max(0, (accuracy?.answeredCount ?? 0) - (accuracy?.correctCount ?? 0)),
+            accuracyPercent,
+          }
+        : {}),
+    };
   });
 
   return {
     room: roomRows[0],
     members,
-    sheets: sheetRows.map((sheet) => ({
-      ...sheet,
-      answerCount: Array.isArray(sheet.answers) ? sheet.answers.length : 0,
-    })),
+    sheets: sheetRows.map((sheet) => {
+      const answerCount = sheetQuestionCountById.get(String(sheet.id)) ?? 0;
+      return {
+        ...sheet,
+        answerCount,
+        memberProgress: memberRows.map((member) => {
+          const answered = Math.min(answerCount, progressBySheetUser.get(`${sheet.id}:${member.userId}`) ?? 0);
+          const visibleAnswered = canViewAccuracy ? answered : 0;
+          const accuracy = accuracyBySheetUser.get(`${sheet.id}:${member.userId}`);
+          return {
+            userId: member.userId,
+            nickname: member.nickname,
+            email: member.email,
+            role: member.role,
+            isOnline: member.isOnline,
+            answeredCount: visibleAnswered,
+            totalCount: canViewAccuracy ? answerCount : 0,
+            progressPercent: answerCount > 0 ? Math.round((visibleAnswered / answerCount) * 100) : 0,
+            ...(canViewAccuracy
+              ? {
+                  correctCount: accuracy?.correctCount ?? 0,
+                  wrongCount: accuracy?.wrongCount ?? 0,
+                  accuracyPercent: accuracy?.accuracyPercent ?? null,
+                }
+              : {}),
+          };
+        }),
+      };
+    }),
     sessions: sessionRows.map((session) => ({
       ...session,
       startedAtMs: session.startedAtMs == null ? null : Number(session.startedAtMs),
@@ -2653,7 +2687,7 @@ export async function getRoomExamSession(sessionId: number, userId: string, touc
     throw new Error("시험 세션을 찾지 못했습니다.");
   }
 
-  await assertRoomRole(Number(session.roomId), userId, ["owner", "admin", "member"]);
+  const myRole = await assertRoomRole(Number(session.roomId), userId, ["owner", "admin", "member"]);
 
   if (touchPresence) {
     await sql`
@@ -2692,11 +2726,15 @@ export async function getRoomExamSession(sessionId: number, userId: string, touc
 
   const answers = Array.isArray(session.answers) ? session.answers as StoredAnswer[] : [];
   const myParticipant = participantRows.find((participant) => participant.userId === userId);
+  const canViewParticipantProgress = myRole === "owner" || myRole === "admin";
   const participants = participantRows.map((participant) => {
     const userAnswers = (participant.userAnswers ?? {}) as Record<string, string>;
     const scorePoints = (participant.scorePoints ?? session.defaultScorePoints ?? null) as Record<string | number, number> | null;
     const score = calculateSheetScore(answers, userAnswers, scorePoints);
     const mayShowScore = participant.userId === userId || Boolean(participant.revealScore);
+    const mayShowProgress = canViewParticipantProgress || participant.userId === userId;
+    const visibleAnsweredCount = mayShowProgress ? score.answeredCount : 0;
+    const visibleTotalCount = mayShowProgress ? score.totalCount : 0;
 
     return {
       userId: participant.userId,
@@ -2708,9 +2746,9 @@ export async function getRoomExamSession(sessionId: number, userId: string, touc
       lastSeenAt: participant.lastSeenAt,
       finishedAt: participant.finishedAt,
       isOnline: participant.isOnline,
-      answeredCount: score.answeredCount,
-      totalCount: score.totalCount,
-      progressPercent: score.totalCount > 0 ? Math.round((score.answeredCount / score.totalCount) * 100) : 0,
+      answeredCount: visibleAnsweredCount,
+      totalCount: visibleTotalCount,
+      progressPercent: visibleTotalCount > 0 ? Math.round((visibleAnsweredCount / visibleTotalCount) * 100) : 0,
       score: mayShowScore && participant.finishedAt ? score : null,
     };
   });
@@ -2728,6 +2766,7 @@ export async function getRoomExamSession(sessionId: number, userId: string, touc
       endedAtMs: session.endedAtMs == null ? null : Number(session.endedAtMs),
       createdAt: session.createdAt,
       roomName: session.roomName,
+      myRole,
     },
     sheet: {
       id: session.sheetId,
@@ -2929,6 +2968,8 @@ export async function addRoomSheet(roomId: number, sheetId: number, userId: stri
     ON CONFLICT (room_id, sheet_id) DO NOTHING
   `;
 
+  await refreshRoomListCache(sql, roomId);
+
   return { success: true };
 }
 
@@ -2949,6 +2990,8 @@ export async function setRoomMemberRole(roomId: number, targetUserId: string, ro
   if (result.length === 0) {
     throw new Error("역할을 변경할 멤버를 찾지 못했거나 방장은 변경할 수 없습니다.");
   }
+
+  await refreshRoomListCache(sql, roomId);
 
   return result[0];
 }
@@ -2974,6 +3017,8 @@ export async function updateStudyRoom(roomId: number, userId: string, name: stri
     throw new Error("수정할 방을 찾지 못했습니다.");
   }
 
+  await refreshRoomListCache(sql, roomId);
+
   return result[0];
 }
 
@@ -2998,6 +3043,8 @@ export async function removeRoomMember(roomId: number, targetUserId: string, use
     throw new Error("내보낼 멤버를 찾지 못했거나 방장은 내보낼 수 없습니다.");
   }
 
+  await refreshRoomListCache(sql, roomId);
+
   return { success: true };
 }
 
@@ -3015,6 +3062,8 @@ export async function removeRoomSheet(roomId: number, roomSheetId: number, userI
   if (result.length === 0) {
     throw new Error("삭제할 공통 문제를 찾지 못했습니다.");
   }
+
+  await refreshRoomListCache(sql, roomId);
 
   return { success: true };
 }

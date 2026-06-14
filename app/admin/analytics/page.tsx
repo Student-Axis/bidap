@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { getAdminLearningAnalytics, getAdminStatus } from "@/app/actions";
+import BidapSkeleton from "@/components/BidapSkeleton";
 
 type WrongChoice = {
   answer: string;
@@ -123,11 +124,7 @@ export default function AdminAnalyticsPage() {
   };
 
   if (loading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7f8f4] px-4 text-[#17201b]">
-        <p className="border border-[#cfd7cc] bg-white px-5 py-4 text-sm font-black">학습 통계 불러오는 중...</p>
-      </main>
-    );
+    return <BidapSkeleton variant="stats" rows={6} fullScreen />;
   }
 
   if (!isAdmin) {

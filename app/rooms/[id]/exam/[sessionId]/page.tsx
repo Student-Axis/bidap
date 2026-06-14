@@ -53,6 +53,7 @@ type RoomExamDetail = {
     endedAt?: string | null;
     endedAtMs?: number | null;
     roomName: string;
+    myRole?: "owner" | "admin" | "member";
   };
   sheet: {
     id: number;
@@ -113,6 +114,7 @@ type SaveState = {
 };
 
 const ROOM_EXAM_DB_SYNC_INTERVAL_MS = 10 * 60 * 1000;
+const ROOM_EXAM_BACKGROUND_REFRESH_INTERVAL_MS = 60 * 1000;
 
 function getRoomExamDraftKey(uid: string, sessionId: number) {
   return `bidap_room_exam_draft_${uid}_${sessionId}`;
@@ -231,6 +233,7 @@ export default function RoomExamPage() {
   const [user, setUser] = useState<User | null>(null);
   const [detail, setDetail] = useState<RoomExamDetail | null>(null);
   const [userAnswers, setUserAnswers] = useState<Record<string | number, string>>({});
+  const [gradedAnswers, setGradedAnswers] = useState<Record<string | number, string>>({});
   const [scorePoints, setScorePoints] = useState<Record<number, number>>({});
   const [omrMobileIndex, setOmrMobileIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -338,7 +341,8 @@ export default function RoomExamPage() {
     await runQueuedSave();
   }, [persistCurrentDraft, runQueuedSave, waitForSaveIdle]);
 
-  const loadSession = useCallback(async (uid: string, keepAnswers = true) => {
+  const loadSession = useCallback(async (uid: string, keepAnswers = true, options?: { background?: boolean }) => {
+    const background = Boolean(options?.background);
     try {
       const nextDetail = await getRoomExamSession(sessionId, uid, !keepAnswers) as RoomExamDetail;
       setDetail(nextDetail);
@@ -362,6 +366,7 @@ export default function RoomExamPage() {
         );
 
         setUserAnswers(cleanAnswers);
+        setGradedAnswers(Boolean(nextDetail.myProgress.isGraded) || nextDetail.session.status === "finished" ? cleanAnswers : {});
         setScorePoints(nextScorePoints);
         setOmrMobileIndex(safeResumeIndex);
         userAnswersRef.current = cleanAnswers;
@@ -374,10 +379,14 @@ export default function RoomExamPage() {
       }
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : "시험방 정보를 불러오지 못했습니다.");
-      router.push(`/rooms/${roomId}`);
+      if (!background) {
+        alert(error instanceof Error ? error.message : "시험방 정보를 불러오지 못했습니다.");
+        router.push(`/rooms/${roomId}`);
+      }
     } finally {
-      setLoading(false);
+      if (!background) {
+        setLoading(false);
+      }
     }
   }, [roomId, router, sessionId]);
 
@@ -397,8 +406,8 @@ export default function RoomExamPage() {
   useEffect(() => {
     if (!user) return;
     const poller = window.setInterval(() => {
-      void loadSession(user.uid, true);
-    }, 2500);
+      void loadSession(user.uid, true, { background: true });
+    }, ROOM_EXAM_BACKGROUND_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(poller);
   }, [loadSession, user]);
 
@@ -440,6 +449,23 @@ export default function RoomExamPage() {
   const remaining = duration > 0 ? Math.max(0, duration - elapsed) : elapsed;
   const finished = Boolean(me?.finishedAt) || detail?.session.status === "finished";
   const answersLocked = finished && !reviewEditing;
+  const canViewParticipantProgress = detail?.session.myRole === "owner" || detail?.session.myRole === "admin";
+  const correctQuestionNumbers = useMemo(
+    () =>
+      finished
+        ? answersList
+            .filter((item) => {
+              const value = String(gradedAnswers[item.number] ?? gradedAnswers[String(item.number)] ?? "").trim();
+              return value !== "" && value === item.answer.trim();
+            })
+            .map((item) => item.number)
+        : [],
+    [answersList, finished, gradedAnswers],
+  );
+  const correctQuestionNumberSet = useMemo(
+    () => new Set(correctQuestionNumbers.map((number) => String(number))),
+    [correctQuestionNumbers],
+  );
   const activeSessionId = detail?.session.id ?? null;
 
   useEffect(() => {
@@ -526,6 +552,7 @@ export default function RoomExamPage() {
         await flushProgress(true);
         const refreshedDetail = await getRoomExamSession(detail.session.id, user.uid) as RoomExamDetail;
         setDetail(refreshedDetail);
+        setGradedAnswers(userAnswersRef.current);
         moveToFirstWrongAnswer(userAnswersRef.current, refreshedDetail.sheet.answers);
         return true;
       }
@@ -533,6 +560,7 @@ export default function RoomExamPage() {
       await flushProgress(true);
       const nextDetail = await finishRoomExamSession(detail.session.id, user.uid, autoExpire) as RoomExamDetail;
       setDetail(nextDetail);
+      setGradedAnswers(userAnswersRef.current);
       moveToFirstWrongAnswer(userAnswersRef.current, nextDetail.sheet.answers);
       return true;
     } catch (error) {
@@ -562,6 +590,7 @@ export default function RoomExamPage() {
       await flushProgress(true);
       const refreshedDetail = await getRoomExamSession(detail.session.id, user.uid) as RoomExamDetail;
       setDetail(refreshedDetail);
+      setGradedAnswers(userAnswersRef.current);
       setReviewEditing(false);
       moveToFirstWrongAnswer(userAnswersRef.current, refreshedDetail.sheet.answers);
     } catch (error) {
@@ -719,14 +748,17 @@ export default function RoomExamPage() {
                 setSubject={() => {}}
                 answersList={answersList}
                 userAnswers={userAnswers}
+                gradedAnswers={gradedAnswers}
                 onChangeAnswer={(num, val) => {
                   if (answersLocked) return;
+                  if (correctQuestionNumberSet.has(String(num))) return;
                   const next = { ...userAnswers, [num]: val };
                   setUserAnswers(next);
                   void syncProgress(next, false);
                 }}
                 isGraded={finished}
                 answersLocked={answersLocked}
+                lockedQuestionNumbers={correctQuestionNumbers}
                 actionLabel={finished ? (reviewEditing ? "수정 답안 재채점" : "오답 수정하기") : "내 시험 종료"}
                 statusLabel={finished ? (reviewEditing ? "오답 수정 중" : "채점 완료 상태") : "작성 답안 채점"}
                 onAction={() => void handleOmrAction()}
@@ -750,7 +782,8 @@ export default function RoomExamPage() {
                           <p className="truncate text-xs font-black">{getParticipantName(participant)}</p>
                         </div>
                         <p className="mt-1 text-[11px] font-bold text-[#667067]">
-                          {participant.nickname && participant.email ? `${participant.email} · ` : ""}{participant.finishedAt ? "종료" : "응시 중"} · {participant.progressPercent}%
+                          {participant.nickname && participant.email ? `${participant.email} · ` : ""}{participant.finishedAt ? "종료" : "응시 중"}
+                          {canViewParticipantProgress ? ` · ${participant.answeredCount}/${participant.totalCount} · ${participant.progressPercent}%` : ""}
                         </p>
                       </div>
                       {participant.score ? (
@@ -763,9 +796,11 @@ export default function RoomExamPage() {
                         </span>
                       )}
                     </div>
-                    <div className="mt-2 h-2 bg-[#e5e9e2]">
-                      <div className="h-full bg-[#214832]" style={{ width: `${participant.progressPercent}%` }} />
-                    </div>
+                    {canViewParticipantProgress && (
+                      <div className="mt-2 h-2 bg-[#e5e9e2]">
+                        <div className="h-full bg-[#214832]" style={{ width: `${participant.progressPercent}%` }} />
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

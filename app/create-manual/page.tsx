@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { saveAnswerSheet } from "@/app/actions";
+import BidapLoading from "@/components/BidapLoading";
 import OmrLayout from "@/components/OmrLayout";
 
 type ExtractedAnswer = {
@@ -13,6 +14,10 @@ type ExtractedAnswer = {
   kind: "choice" | "short";
   confidence: number;
   column: number;
+  unitName?: string;
+  unitIndex?: number;
+  unitRowSpan?: number;
+  isUnitStart?: boolean;
 };
 
 type SheetPurpose = "workbook" | "mock" | "exam";
@@ -69,6 +74,42 @@ function buildManualAnswers(count: number, previous: ExtractedAnswer[] = []) {
   }
 
   return nextList;
+}
+
+function stripUnitMetadata(answer: ExtractedAnswer): ExtractedAnswer {
+  const { unitName, unitIndex, unitRowSpan, isUnitStart, ...rest } = answer;
+  void unitName;
+  void unitIndex;
+  void unitRowSpan;
+  void isUnitStart;
+  return rest;
+}
+
+function applyUnitMetadata(
+  answers: ExtractedAnswer[],
+  enabled: boolean,
+  rowCount: number,
+  names: string[],
+) {
+  if (!enabled) {
+    return answers.map(stripUnitMetadata);
+  }
+
+  const safeRowCount = Math.max(1, rowCount);
+  return answers.map((answer, index) => {
+    const unitIndex = Math.floor(index / safeRowCount);
+    const unitName = names[unitIndex]?.trim() || `${unitIndex + 1}단원`;
+    const isUnitStart = index % safeRowCount === 0;
+    const remaining = answers.length - index;
+
+    return {
+      ...answer,
+      unitName,
+      unitIndex,
+      isUnitStart,
+      unitRowSpan: isUnitStart ? Math.min(safeRowCount, remaining) : undefined,
+    };
+  });
 }
 
 function isMathShortAnswer(questionNumber: number, grade: MockMathGrade) {
@@ -151,6 +192,9 @@ export default function CreateManualPage() {
   const [examScorePoints, setExamScorePoints] = useState<Record<number, number>>(() =>
     buildUniformScorePoints(buildManualAnswers(40), 1),
   );
+  const [unitMode, setUnitMode] = useState(false);
+  const [unitRowCount, setUnitRowCount] = useState(5);
+  const [unitNames, setUnitNames] = useState<string[]>(["1단원"]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -170,11 +214,14 @@ export default function CreateManualPage() {
     const ruledAnswers = purpose === "mock"
       ? applyMockSubjectRules(nextAnswers, mockSubject, mockMathGrade)
       : nextAnswers;
+    const nextUnitNames = normalizeUnitNames(unitNames, nextCount, unitRowCount);
+    const nextWithUnits = applyUnitMetadata(ruledAnswers, unitMode, unitRowCount, nextUnitNames);
 
     setManualCount(nextCount);
-    setManualAnswers(ruledAnswers);
+    setUnitNames(nextUnitNames);
+    setManualAnswers(nextWithUnits);
     if (purpose === "exam") {
-      setExamScorePoints((points) => syncExamScorePoints(ruledAnswers, examPointMode, points));
+      setExamScorePoints((points) => syncExamScorePoints(nextWithUnits, examPointMode, points));
     }
   };
 
@@ -190,16 +237,60 @@ export default function CreateManualPage() {
   const handleMockSubjectChange = (nextSubject: MockSubject) => {
     setMockSubject(nextSubject);
     const preset = MOCK_SUBJECTS.find((item) => item.value === nextSubject) ?? MOCK_SUBJECTS[1];
+    const nextUnitNames = normalizeUnitNames(unitNames, preset.count, unitRowCount);
     setSubject(preset.label);
     setManualCount(preset.count);
-    setManualAnswers((prev) => applyMockSubjectRules(buildManualAnswers(preset.count, prev), nextSubject, mockMathGrade));
+    setUnitNames(nextUnitNames);
+    setManualAnswers((prev) =>
+      applyUnitMetadata(
+        applyMockSubjectRules(buildManualAnswers(preset.count, prev), nextSubject, mockMathGrade),
+        unitMode,
+        unitRowCount,
+        nextUnitNames,
+      ),
+    );
   };
 
   const handleMockMathGradeChange = (nextGrade: MockMathGrade) => {
     setMockMathGrade(nextGrade);
     if (purpose === "mock" && mockSubject === "math") {
-      setManualAnswers((prev) => applyMockSubjectRules(buildManualAnswers(30, prev), "math", nextGrade));
+      setManualAnswers((prev) =>
+        applyUnitMetadata(
+          applyMockSubjectRules(buildManualAnswers(30, prev), "math", nextGrade),
+          unitMode,
+          unitRowCount,
+          unitNames,
+        ),
+      );
     }
+  };
+
+  const normalizeUnitNames = (names: string[], questionCount: number, rowCount: number) => {
+    const safeRowCount = Math.max(1, rowCount);
+    const unitCount = Math.max(1, Math.ceil(Math.max(1, questionCount) / safeRowCount));
+    return Array.from({ length: unitCount }, (_, index) => names[index] ?? `${index + 1}단원`);
+  };
+
+  const handleUnitModeChange = (enabled: boolean) => {
+    const nextUnitNames = normalizeUnitNames(unitNames, manualCount, unitRowCount);
+    setUnitMode(enabled);
+    setUnitNames(nextUnitNames);
+    setManualAnswers((prev) => applyUnitMetadata(prev, enabled, unitRowCount, nextUnitNames));
+  };
+
+  const handleUnitRowCountChange = (rowCount: number) => {
+    const nextRowCount = Math.max(1, rowCount);
+    const nextUnitNames = normalizeUnitNames(unitNames, manualCount, nextRowCount);
+    setUnitRowCount(nextRowCount);
+    setUnitNames(nextUnitNames);
+    setManualAnswers((prev) => applyUnitMetadata(prev, unitMode, nextRowCount, nextUnitNames));
+  };
+
+  const handleUnitNameChange = (index: number, name: string) => {
+    const nextUnitNames = normalizeUnitNames(unitNames, manualCount, unitRowCount);
+    nextUnitNames[index] = name;
+    setUnitNames(nextUnitNames);
+    setManualAnswers((prev) => applyUnitMetadata(prev, unitMode, unitRowCount, nextUnitNames));
   };
 
   const applyExamPointMode = (mode: ExamPointMode) => {
@@ -262,6 +353,7 @@ export default function CreateManualPage() {
           purpose === "exam"
             ? `시험지 기본 배점: ${EXAM_POINT_MODE_LABELS[examPointMode]} · 총점 ${examPerfectScore}점`
             : "",
+          unitMode ? `단원 구성: ${unitRowCount}문항씩 · ${unitNames.filter((name) => name.trim()).join(", ")}` : "",
         ].filter(Boolean),
         purpose,
         mockSubject: purpose === "mock" ? mockSubject : undefined,
@@ -278,16 +370,13 @@ export default function CreateManualPage() {
     }
   };
 
-  if (loading) return null;
+  if (loading) return <BidapLoading message="수동 OMR을 준비하는 중..." />;
 
   return (
     <main className="min-h-screen bg-[#f1f2ec] p-3 lg:p-8 flex flex-col items-center">
       {saving && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#f7f8f4]/90">
-          <div className="flex flex-col items-center gap-4">
-            <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#cfd7cc] border-t-[#214832]" />
-            <p className="text-sm font-black text-[#214832]">정답지를 저장하고 채점 화면으로 이동 중...</p>
-          </div>
+        <div className="fixed inset-0 z-50 bg-[#f7f8f4]/92">
+          <BidapLoading message="정답지를 저장하고 이동하는 중..." />
         </div>
       )}
       <div className="w-full max-w-7xl mb-3 bg-white border border-[#cfd7cc] p-3 flex items-center justify-between gap-3 shadow-xs lg:p-4">
@@ -433,6 +522,12 @@ export default function CreateManualPage() {
         onChangeKind={(num, kind) => {
           setManualAnswers((prev) => prev.map((item) => item.number === num ? { ...item, kind, answer: "" } : item));
         }}
+        unitMode={unitMode}
+        setUnitMode={handleUnitModeChange}
+        unitRowCount={unitRowCount}
+        setUnitRowCount={handleUnitRowCountChange}
+        unitNames={unitNames}
+        setUnitName={handleUnitNameChange}
         onAction={handleSaveManualSheet}
         period={period}
         setPeriod={setPeriod}

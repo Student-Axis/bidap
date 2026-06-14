@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { Loader2, Pencil, QrCode, Share2, Trash2, Unlink, X } from "lucide-react";
+import BidapSkeleton from "@/components/BidapSkeleton";
 import {
+  getDashboardBootstrap,
   getUserSheets,
   getUserSheetGroups,
   createAnswerSheetGroup,
@@ -16,8 +18,6 @@ import {
   shareAnswerSheetGroup,
   unshareAnswerSheetGroup,
   deleteAnswerSheet,
-  getAdminStatus,
-  getUserProfile,
 } from "@/app/actions";
 
 const SHEET_CACHE_PREFIX = "bidap:sheets:";
@@ -310,6 +310,35 @@ export default function DashboardPage() {
     }
   }, []);
 
+  const refreshDashboardQuietly = useCallback(async (currentUser: User, showSkeleton = false) => {
+    if (showSkeleton) {
+      setLoadingSheets(true);
+    }
+
+    try {
+      const data = await getDashboardBootstrap(currentUser.uid, currentUser.email);
+      const sheets = data.sheets as ScanResult[];
+      const groups = data.groups as AnswerSheetGroup[];
+      setMySheets(sheets);
+      setSheetGroups(groups);
+      setProfile(data.profile as UserProfile);
+      setIsAdmin(Boolean(data.isAdmin));
+      setExpandedGroupIds((current) => {
+        const groupIds = new Set(groups.map((group) => group.id));
+        return current.filter((id) => groupIds.has(id));
+      });
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(getSheetCacheKey(currentUser.uid), JSON.stringify(sheets));
+      }
+    } catch (error) {
+      console.error(error);
+      setProfile(null);
+      setIsAdmin(false);
+    } finally {
+      setLoadingSheets(false);
+    }
+  }, []);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (!currentUser) {
@@ -319,26 +348,32 @@ export default function DashboardPage() {
       } else {
         setUser(currentUser);
         setLoading(false);
-        void Promise.all([
-          loadUserSheets(currentUser.uid),
-          loadUserGroups(currentUser.uid),
-          getUserProfile(currentUser.uid, currentUser.email)
-            .then((userProfile) => setProfile(userProfile as UserProfile))
-            .catch((error) => {
-              console.error(error);
-              setProfile(null);
-            }),
-          getAdminStatus(currentUser.email)
-            .then((status) => setIsAdmin(status.isAdmin))
-            .catch((error) => {
-              console.error(error);
-              setIsAdmin(false);
-            }),
-        ]);
+        let hydratedFromCache = false;
+        if (typeof window !== "undefined") {
+          try {
+            const cached = window.localStorage.getItem(getSheetCacheKey(currentUser.uid));
+            if (cached) {
+              setMySheets(JSON.parse(cached) as ScanResult[]);
+              hydratedFromCache = true;
+            }
+          } catch (error) {
+            console.error(error);
+          }
+        }
+        void refreshDashboardQuietly(currentUser, !hydratedFromCache);
       }
     });
     return () => unsubscribe();
-  }, [router, loadUserGroups, loadUserSheets]);
+  }, [refreshDashboardQuietly, router]);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setInterval(() => {
+      void refreshDashboardQuietly(user, false);
+    }, 60 * 1000);
+
+    return () => window.clearInterval(timer);
+  }, [refreshDashboardQuietly, user]);
 
   const handleDelete = async (sheetId: number, event: React.MouseEvent) => {
     event.stopPropagation();
@@ -774,11 +809,7 @@ export default function DashboardPage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-[#f7f8f4] flex items-center justify-center">
-        <p className="text-sm font-semibold text-[#3d7655] animate-pulse">보안 세션 및 대시보드 검증 중...</p>
-      </div>
-    );
+    return <BidapSkeleton variant="dashboard" rows={4} fullScreen />;
   }
 
   return (
@@ -919,7 +950,7 @@ export default function DashboardPage() {
 
             <div className="mt-3 md:max-h-[calc(100vh-285px)] md:overflow-y-auto md:pr-1">
               {loadingSheets ? (
-                <p className="py-8 text-center text-xs text-[#566158]">로컬 클라이언트 통신 중...</p>
+                <BidapSkeleton variant="list" rows={4} />
               ) : mySheets.length === 0 ? (
                 <p className="py-12 text-center text-xs text-[#566158]">아직 정답지가 존재하지 않습니다. 상단 옵션을 통해 정답지를 제작하세요.</p>
               ) : filteredSheets.length === 0 && filteredGroups.length === 0 ? (

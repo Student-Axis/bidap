@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { extractAnswersWithVision, saveAnswerSheet } from "@/app/actions";
+import BidapLoading from "@/components/BidapLoading";
 
 type ExtractedAnswer = {
   number: number;
@@ -244,16 +245,13 @@ export default function CreateOcrPage() {
     void runOcrProcessing(file);
   };
 
-  if (loading) return null;
+  if (loading) return <BidapLoading message="OCR 스캔 화면을 준비하는 중..." />;
 
   return (
     <main className="min-h-screen bg-[#f7f8f4] py-8 px-4 sm:px-6 lg:px-8">
       {saving && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#f7f8f4]/90">
-          <div className="flex flex-col items-center gap-4">
-            <div className="h-12 w-12 animate-spin rounded-full border-4 border-[#cfd7cc] border-t-[#214832]" />
-            <p className="text-sm font-black text-[#214832]">정답지를 저장하고 채점 화면으로 이동 중...</p>
-          </div>
+        <div className="fixed inset-0 z-50 bg-[#f7f8f4]/92">
+          <BidapLoading message="스캔 결과를 정답지로 저장하는 중..." />
         </div>
       )}
       <div className="mx-auto max-w-4xl">

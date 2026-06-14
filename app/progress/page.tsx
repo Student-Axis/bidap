@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { getUserSheets } from "@/app/actions";
+import BidapSkeleton from "@/components/BidapSkeleton";
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type StatusFilter = "all" | "active" | "wrong" | "new" | "done";
@@ -71,8 +72,11 @@ export default function ProgressPage() {
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
   const [expandedSheetIds, setExpandedSheetIds] = useState<number[]>([]);
 
-  const loadSheets = useCallback(async (currentUser: User) => {
-    setLoading(true);
+  const loadSheets = useCallback(async (currentUser: User, options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const rows = await getUserSheets(currentUser.uid);
       const nextSheets = rows as UserSheet[];
@@ -83,9 +87,13 @@ export default function ProgressPage() {
       });
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : "현황을 불러오지 못했습니다.");
+      if (!silent) {
+        alert(error instanceof Error ? error.message : "현황을 불러오지 못했습니다.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -101,6 +109,15 @@ export default function ProgressPage() {
 
     return () => unsubscribe();
   }, [loadSheets, router]);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setInterval(() => {
+      void loadSheets(user, { silent: true });
+    }, 60 * 1000);
+
+    return () => window.clearInterval(timer);
+  }, [loadSheets, user]);
 
   const counts = useMemo(() => {
     return sheets.reduce(
@@ -139,11 +156,7 @@ export default function ProgressPage() {
   };
 
   if (loading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7f8f4] px-4 text-[#17201b]">
-        <p className="border border-[#cfd7cc] bg-white px-5 py-4 text-sm font-black">문제집별 현황 불러오는 중...</p>
-      </main>
-    );
+    return <BidapSkeleton variant="stats" rows={6} fullScreen />;
   }
 
   return (

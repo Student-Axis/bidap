@@ -12,6 +12,7 @@ import {
   getAdminSummary,
   removeAdminEmail,
 } from "@/app/actions";
+import BidapSkeleton from "@/components/BidapSkeleton";
 
 type AdminAccount = {
   id: number;
@@ -180,11 +181,7 @@ export default function AdminPage() {
   };
 
   if (loading) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7f8f4] px-4 text-[#17201b]">
-        <p className="border border-[#cfd7cc] bg-white px-5 py-4 text-sm font-black">관리자 권한 확인 중...</p>
-      </main>
-    );
+    return <BidapSkeleton variant="dashboard" rows={4} fullScreen />;
   }
 
   if (!isAdmin) {

@@ -13,6 +13,7 @@ import {
   setRoomMemberRole,
   updateStudyRoom,
 } from "@/app/actions";
+import BidapSkeleton from "@/components/BidapSkeleton";
 
 type RoomMember = {
   userId: string;
@@ -212,11 +213,7 @@ export default function RoomManagePage() {
   };
 
   if (loading || !detail) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7f8f4] px-4">
-        <p className="text-sm font-black text-[#214832]">방 관리 정보를 불러오는 중...</p>
-      </main>
-    );
+    return <BidapSkeleton variant="dashboard" rows={4} fullScreen />;
   }
 
   return (
