@@ -536,6 +536,7 @@ export default function OmrLayout({
                                     key={val}
                                     type="button"
                                     disabled={questionLocked || choiceDisabled}
+                                    title={choiceDisabled ? "내가 선택했던 오답" : undefined}
                                     onClick={() => {
                                       moveMobileActiveIndex(itemGlobalIndex);
                                       onChangeAnswer(item.number, isSelected ? "" : valStr);
@@ -747,8 +748,9 @@ export default function OmrLayout({
                         key={val}
                         type="button"
                         disabled={questionLocked || choiceDisabled}
+                        title={choiceDisabled ? "내가 선택했던 오답" : undefined}
                         onClick={() => handleMobileSelection(answersList[activeIndex].number, isSelected ? "" : valStr)}
-                        className={`h-14 border-2 flex items-center justify-center text-lg font-black transition cursor-pointer ${
+                        className={`relative h-14 border-2 flex items-center justify-center text-lg font-black transition cursor-pointer ${
                           choiceDisabled
                             ? "border-gray-300 bg-gray-100 text-gray-400 opacity-60 line-through"
                             : isSelected
@@ -759,6 +761,11 @@ export default function OmrLayout({
                         }`}
                       >
                         {val}
+                        {choiceDisabled && (
+                          <span className="absolute inset-x-1 bottom-1 truncate text-[9px] font-black leading-none no-underline">
+                            내가 선택
+                          </span>
+                        )}
                       </button>
                     );
                   })}

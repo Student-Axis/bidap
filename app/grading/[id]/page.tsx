@@ -10,6 +10,7 @@ import {
   getUserProgress,
   recordAnswerAttempt,
   getAnswerAttemptHistory,
+  clearAnswerAttemptHistory,
 } from "@/app/actions";
 import BidapLoading from "@/components/BidapLoading";
 import OmrLayout from "@/components/OmrLayout";
@@ -199,6 +200,7 @@ export default function GradingPage() {
   const [scorePoints, setScorePoints] = useState<Record<number, number>>({});
   const [omrRetrySnapshot, setOmrRetrySnapshot] = useState<OmrRetrySnapshot>(createEmptyOmrRetrySnapshot);
   const [omrFocusSignal, setOmrFocusSignal] = useState(0);
+  const [clearingAttemptQuestion, setClearingAttemptQuestion] = useState<number | null>(null);
   const autoGradeTimerRef = useRef<number | null>(null);
 
   // OMR 기재용 메타 정보
@@ -419,6 +421,42 @@ export default function GradingPage() {
     () => attemptHistory.filter((attempt) => !attempt.isCorrect).length,
     [attemptHistory],
   );
+  const wrongAttemptsByQuestion = useMemo(() => {
+    const grouped = new Map<number, AnswerAttempt[]>();
+    attemptHistory
+      .filter((attempt) => !attempt.isCorrect)
+      .slice()
+      .sort((left, right) => {
+        const createdDiff = new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+        return createdDiff || left.id - right.id;
+      })
+      .forEach((attempt) => {
+        const current = grouped.get(attempt.questionNumber) ?? [];
+        current.push(attempt);
+        grouped.set(attempt.questionNumber, current);
+      });
+    return grouped;
+  }, [attemptHistory]);
+  const currentWorkbookWrongAttempts = useMemo(
+    () => (currentWorkbookItem ? wrongAttemptsByQuestion.get(currentWorkbookItem.number) ?? [] : []),
+    [currentWorkbookItem, wrongAttemptsByQuestion],
+  );
+  const currentWorkbookWrongChoiceSet = useMemo(
+    () => new Set(currentWorkbookWrongAttempts.map((attempt) => attempt.selectedAnswer)),
+    [currentWorkbookWrongAttempts],
+  );
+  const currentWorkbookWrongStackLabel = currentWorkbookWrongAttempts
+    .map((attempt) => attempt.selectedAnswer)
+    .join(" -> ");
+  const disabledChoiceMap = useMemo(() => {
+    const result: Record<number, string[]> = {};
+    wrongAttemptsByQuestion.forEach((attempts, questionNumber) => {
+      const answerKind = answersList.find((item) => item.number === questionNumber)?.kind;
+      if (answerKind !== "choice") return;
+      result[questionNumber] = Array.from(new Set(attempts.map((attempt) => attempt.selectedAnswer)));
+    });
+    return result;
+  }, [answersList, wrongAttemptsByQuestion]);
 
   const isWorkbookItemSolved = (
     item: ExtractedAnswer,
@@ -476,6 +514,33 @@ export default function GradingPage() {
     }
   };
 
+  const recordWrongAttemptsForAnswers = (answers: Record<string | number, string>) => {
+    if (!user || !activeSheet?.id) return;
+
+    const wrongAnswers = answersList
+      .map((item) => {
+        const selectedAnswer = String(answers[item.number] ?? answers[String(item.number)] ?? "").trim();
+        return { item, selectedAnswer };
+      })
+      .filter(({ item, selectedAnswer }) => selectedAnswer !== "" && selectedAnswer !== item.answer.trim());
+
+    wrongAnswers.forEach(({ item, selectedAnswer }) => {
+      void recordAnswerAttempt({
+        userId: user.uid,
+        sheetId: activeSheet.id as number,
+        questionNumber: item.number,
+        selectedAnswer,
+        mode: studyMode,
+      })
+        .then((attempt) => {
+          setAttemptHistory((prev) => [attempt as AnswerAttempt, ...prev].slice(0, 300));
+        })
+        .catch((error) => {
+          console.error(error);
+        });
+    });
+  };
+
   const gradeOmrAnswers = (answers: Record<string | number, string>) => {
     clearAutoGradeTimer();
     const nextSnapshot = buildOmrRetrySnapshot(answersList, answers);
@@ -483,6 +548,7 @@ export default function GradingPage() {
     setOmrRetrySnapshot((previous) => mergeOmrRetrySnapshot(previous, nextSnapshot));
     setIsGraded(true);
     setGradedAnswers(answers);
+    recordWrongAttemptsForAnswers(answers);
     if (firstWrongIndex >= 0) {
       moveToOmrMobileIndex(firstWrongIndex);
       setOmrFocusSignal((signal) => signal + 1);
@@ -641,9 +707,39 @@ export default function GradingPage() {
     }
   };
 
+  const handleClearAttemptStack = async (questionNumber: number) => {
+    if (!user || !activeSheet?.id || clearingAttemptQuestion !== null) return;
+    setClearingAttemptQuestion(questionNumber);
+    try {
+      await clearAnswerAttemptHistory({
+        userId: user.uid,
+        sheetId: activeSheet.id,
+        questionNumber,
+      });
+      setAttemptHistory((prev) => prev.filter((attempt) => attempt.questionNumber !== questionNumber));
+      setWorkbookSubmitted((prev) => ({ ...prev, [questionNumber]: false }));
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "오답 기록을 지우지 못했습니다.");
+    } finally {
+      setClearingAttemptQuestion(null);
+    }
+  };
+
+  const handleClearCurrentAttemptStack = async () => {
+    if (!currentWorkbookItem) return;
+    await handleClearAttemptStack(currentWorkbookItem.number);
+  };
+
   const moveWorkbook = (direction: -1 | 1) => {
     moveToWorkbookIndex((prev) => prev + direction);
   };
+
+  const activeOmrItem = studyMode === "workbook" ? null : answersList[omrMobileIndex];
+  const activeOmrWrongAttempts = activeOmrItem
+    ? wrongAttemptsByQuestion.get(activeOmrItem.number) ?? []
+    : [];
+  const activeOmrWrongStackLabel = activeOmrWrongAttempts.map((attempt) => attempt.selectedAnswer).join(" -> ");
 
   if (loading || !activeSheet) {
     return <BidapLoading message="답안카드를 꺼내는 중..." />;
@@ -736,19 +832,27 @@ export default function GradingPage() {
                     {[1, 2, 3, 4, 5].map((choice) => {
                       const value = String(choice);
                       const selected = currentWorkbookValue === value;
+                      const previouslyWrong = currentWorkbookWrongChoiceSet.has(value);
                       return (
                         <button
                           key={choice}
                           type="button"
                           onClick={() => updateAnswer(currentWorkbookItem.number, selected ? "" : value)}
-                          disabled={currentWorkbookLocked}
-                          className={`h-16 border-2 text-xl font-black transition cursor-pointer disabled:cursor-not-allowed sm:h-14 sm:text-lg ${
-                            selected
+                          disabled={currentWorkbookLocked || previouslyWrong}
+                          className={`relative h-16 border-2 text-xl font-black transition cursor-pointer disabled:cursor-not-allowed sm:h-14 sm:text-lg ${
+                            previouslyWrong
+                              ? "border-[#cfd7cc] bg-[#eef1ec] text-[#8a948d] opacity-80 line-through"
+                              : selected
                               ? "border-[#214832] bg-[#214832] text-white"
                               : "border-[#cbd5e1] bg-[#f8fafc] text-[#1e293b] hover:bg-white"
                           }`}
                         >
                           {choice}
+                          {previouslyWrong && (
+                            <span className="absolute inset-x-1 bottom-1 truncate text-[9px] font-black leading-none no-underline">
+                              내가 선택
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -762,6 +866,27 @@ export default function GradingPage() {
                     disabled={currentWorkbookLocked}
                     className="h-16 w-full max-w-md border-2 border-[#cbd5e1] bg-[#f8fafc] px-4 text-center font-mono text-xl font-black focus:border-[#214832] focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-70 sm:h-14 sm:text-lg"
                   />
+                )}
+
+                {currentWorkbookWrongAttempts.length > 0 && (
+                  <div className="mt-4 border border-[#dfe4dc] bg-[#fbfcfa] p-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-black text-[#667067]">이 문제 오답 기록</p>
+                        <p className="mt-1 break-words font-mono text-base font-black text-[#a8201a]">
+                          {currentWorkbookWrongStackLabel}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleClearCurrentAttemptStack()}
+                        disabled={clearingAttemptQuestion === currentWorkbookItem.number}
+                        className="h-10 shrink-0 border border-[#a8201a] bg-white px-3 text-xs font-black text-[#a8201a] disabled:cursor-wait disabled:opacity-45"
+                      >
+                        {clearingAttemptQuestion === currentWorkbookItem.number ? "지우는 중" : "기록 지우기"}
+                      </button>
+                    </div>
+                  </div>
                 )}
 
                 <div className="mt-5 min-h-16">
@@ -889,29 +1014,52 @@ export default function GradingPage() {
           </aside>
         </div>
       ) : (
-        <OmrLayout
-          mode="grading"
-          palette={BLACK_OMR_THEME}
-          title={examineeTitle}
-          setTitle={setExamineeTitle}
-          subject={examineeSubject}
-          setSubject={setExamineeSubject}
-          answersList={answersList}
-          userAnswers={userAnswers}
-          gradedAnswers={gradedAnswers}
-          onChangeAnswer={updateAnswer}
-          isGraded={isGraded}
-          answersLocked={false}
-          lockedQuestionNumbers={omrRetrySnapshot.correctNumbers}
-          actionLabel={omrActionLabel}
-          statusLabel={isGraded ? "채점 완료" : "채점 대기"}
-          onAction={() => gradeOmrAnswers(userAnswers)}
-          period={period}
-          setPeriod={setPeriod}
-          mobileActiveIndex={omrMobileIndex}
-          onMobileActiveIndexChange={moveToOmrMobileIndex}
-          focusActiveQuestionSignal={omrFocusSignal}
-        />
+        <div className="w-full">
+          {activeOmrItem && activeOmrWrongAttempts.length > 0 && (
+            <div className="mx-auto mb-3 w-full max-w-7xl border border-[#dfe4dc] bg-white p-3 shadow-xs">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black text-[#667067]">{activeOmrItem.number}번 오답 기록</p>
+                  <p className="mt-1 break-words font-mono text-base font-black text-[#a8201a]">
+                    {activeOmrWrongStackLabel}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleClearAttemptStack(activeOmrItem.number)}
+                  disabled={clearingAttemptQuestion === activeOmrItem.number}
+                  className="h-10 shrink-0 border border-[#a8201a] bg-white px-3 text-xs font-black text-[#a8201a] disabled:cursor-wait disabled:opacity-45"
+                >
+                  {clearingAttemptQuestion === activeOmrItem.number ? "지우는 중" : "기록 지우기"}
+                </button>
+              </div>
+            </div>
+          )}
+          <OmrLayout
+            mode="grading"
+            palette={BLACK_OMR_THEME}
+            title={examineeTitle}
+            setTitle={setExamineeTitle}
+            subject={examineeSubject}
+            setSubject={setExamineeSubject}
+            answersList={answersList}
+            userAnswers={userAnswers}
+            gradedAnswers={gradedAnswers}
+            onChangeAnswer={updateAnswer}
+            isGraded={isGraded}
+            answersLocked={false}
+            disabledChoiceMap={disabledChoiceMap}
+            lockedQuestionNumbers={omrRetrySnapshot.correctNumbers}
+            actionLabel={omrActionLabel}
+            statusLabel={isGraded ? "채점 완료" : "채점 대기"}
+            onAction={() => gradeOmrAnswers(userAnswers)}
+            period={period}
+            setPeriod={setPeriod}
+            mobileActiveIndex={omrMobileIndex}
+            onMobileActiveIndexChange={moveToOmrMobileIndex}
+            focusActiveQuestionSignal={omrFocusSignal}
+          />
+        </div>
       )}
     </main>
   );

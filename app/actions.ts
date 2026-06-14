@@ -1315,6 +1315,39 @@ export async function getAnswerAttemptHistory(userId: string, sheetId: number) {
   `;
 }
 
+export async function clearAnswerAttemptHistory(data: {
+  userId: string;
+  sheetId: number;
+  questionNumber?: number;
+}) {
+  await ensureTables();
+  const sql = getDb();
+  await assertSheetAccessible(sql, data.userId, data.sheetId);
+
+  if (data.questionNumber !== undefined) {
+    const questionNumber = Number(data.questionNumber);
+    if (!Number.isInteger(questionNumber) || questionNumber <= 0) {
+      throw new Error("문항 번호가 올바르지 않습니다.");
+    }
+
+    await sql`
+      DELETE FROM answer_attempts
+      WHERE user_id = ${data.userId}
+        AND sheet_id = ${data.sheetId}
+        AND question_number = ${questionNumber}
+    `;
+    return { ok: true };
+  }
+
+  await sql`
+    DELETE FROM answer_attempts
+    WHERE user_id = ${data.userId}
+      AND sheet_id = ${data.sheetId}
+  `;
+
+  return { ok: true };
+}
+
 export async function shareAnswerSheet(sheetId: number, userId: string) {
   await ensureTables();
   const sql = getDb();
