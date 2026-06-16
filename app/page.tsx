@@ -929,38 +929,67 @@ export default function DashboardPage() {
               </div>
               <div className="pointer-events-none absolute right-[38px] top-1/2 z-[1] -translate-y-1/2">
                 <svg width="360" height="220" viewBox="0 0 360 220" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <circle cx="120" cy="60" r="80" fill="#e3eee5" opacity="0.55"></circle>
-                  <circle cx="300" cy="170" r="55" fill="#e3eee5" opacity="0.5"></circle>
-                  <g transform="rotate(-7 110 110)">
-                    <rect x="48" y="36" width="124" height="158" rx="12" fill="#ffffff" stroke="#cfe0d3" strokeWidth="2"></rect>
-                    <rect x="66" y="56" width="54" height="7" rx="3.5" fill="#8fc0a1"></rect>
-                    <rect x="66" y="72" width="78" height="6" rx="3" fill="#dde7df"></rect>
-                    <g fill="none" stroke="#bcd6c4" strokeWidth="2">
-                      <circle cx="74" cy="104" r="6"></circle><circle cx="96" cy="104" r="6"></circle><circle cx="118" cy="104" r="6"></circle><circle cx="140" cy="104" r="6"></circle>
-                      <circle cx="74" cy="128" r="6"></circle><circle cx="118" cy="128" r="6"></circle><circle cx="140" cy="128" r="6"></circle>
-                      <circle cx="74" cy="152" r="6"></circle><circle cx="96" cy="152" r="6"></circle><circle cx="140" cy="152" r="6"></circle>
-                      <circle cx="96" cy="176" r="6"></circle><circle cx="118" cy="176" r="6"></circle><circle cx="140" cy="176" r="6"></circle>
+                  <defs>
+                    <linearGradient id="bidapSheet" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#ffffff" />
+                      <stop offset="100%" stopColor="#f2f8f4" />
+                    </linearGradient>
+                    <linearGradient id="bidapBubble" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#5aa178" />
+                      <stop offset="100%" stopColor="#2d6a46" />
+                    </linearGradient>
+                    <linearGradient id="bidapBadge" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#3f8358" />
+                      <stop offset="100%" stopColor="#214832" />
+                    </linearGradient>
+                    <filter id="bidapShadow" x="-30%" y="-30%" width="160%" height="160%">
+                      <feDropShadow dx="0" dy="8" stdDeviation="10" floodColor="#1f4631" floodOpacity="0.16" />
+                    </filter>
+                    <filter id="bidapShadowSm" x="-50%" y="-50%" width="200%" height="200%">
+                      <feDropShadow dx="0" dy="5" stdDeviation="6" floodColor="#1f4631" floodOpacity="0.22" />
+                    </filter>
+                  </defs>
+
+                  {/* 배경 소프트 블롭 */}
+                  <circle cx="116" cy="56" r="94" fill="#e3eee5" opacity="0.5" />
+                  <circle cx="302" cy="174" r="62" fill="#dcecdf" opacity="0.5" />
+                  <circle cx="320" cy="44" r="6" fill="#bcd9c6" />
+                  <circle cx="40" cy="156" r="5" fill="#bcd9c6" />
+                  <circle cx="332" cy="118" r="4" fill="#a9cdb6" />
+
+                  {/* 뒤쪽 카드 (깊이감) */}
+                  <g transform="rotate(8 256 120)">
+                    <rect x="210" y="58" width="116" height="120" rx="16" fill="#eef5f0" stroke="#d7e7dc" strokeWidth="1.5" />
+                    <rect x="226" y="78" width="58" height="9" rx="4.5" fill="#cfe3d6" />
+                    <rect x="226" y="98" width="84" height="6" rx="3" fill="#e0ece4" />
+                    <rect x="226" y="112" width="72" height="6" rx="3" fill="#e0ece4" />
+                    <rect x="226" y="126" width="80" height="6" rx="3" fill="#e0ece4" />
+                  </g>
+
+                  {/* 메인 OMR 답안카드 */}
+                  <g transform="rotate(-5 120 118)" filter="url(#bidapShadow)">
+                    <rect x="44" y="36" width="150" height="166" rx="16" fill="url(#bidapSheet)" stroke="#e2efe6" strokeWidth="1.5" />
+                    <rect x="62" y="54" width="62" height="12" rx="6" fill="url(#bidapBubble)" />
+                    <rect x="62" y="74" width="98" height="6" rx="3" fill="#e4eee7" />
+                    <g fill="none" stroke="#cfe0d3" strokeWidth="2">
+                      <circle cx="74" cy="102" r="7" /><circle cx="102" cy="102" r="7" /><circle cx="130" cy="102" r="7" /><circle cx="158" cy="102" r="7" />
+                      <circle cx="74" cy="126" r="7" /><circle cx="102" cy="126" r="7" /><circle cx="130" cy="126" r="7" /><circle cx="158" cy="126" r="7" />
+                      <circle cx="74" cy="150" r="7" /><circle cx="102" cy="150" r="7" /><circle cx="130" cy="150" r="7" /><circle cx="158" cy="150" r="7" />
+                      <circle cx="74" cy="174" r="7" /><circle cx="102" cy="174" r="7" /><circle cx="130" cy="174" r="7" /><circle cx="158" cy="174" r="7" />
                     </g>
-                    <circle cx="96" cy="128" r="6" fill="#5a9b74"></circle>
-                    <circle cx="118" cy="152" r="6" fill="#5a9b74"></circle>
-                    <circle cx="74" cy="176" r="6" fill="#5a9b74"></circle>
+                    <circle cx="102" cy="102" r="7" fill="url(#bidapBubble)" />
+                    <circle cx="158" cy="126" r="7" fill="url(#bidapBubble)" />
+                    <circle cx="74" cy="150" r="7" fill="url(#bidapBubble)" />
+                    <circle cx="130" cy="174" r="7" fill="url(#bidapBubble)" />
+                    <g fill="#dbe8df">
+                      <rect x="50" y="99" width="5" height="6" rx="2" /><rect x="50" y="123" width="5" height="6" rx="2" /><rect x="50" y="147" width="5" height="6" rx="2" /><rect x="50" y="171" width="5" height="6" rx="2" />
+                    </g>
                   </g>
-                  <g transform="rotate(6 250 90)">
-                    <rect x="196" y="30" width="132" height="120" rx="12" fill="#ffffff" stroke="#cfe0d3" strokeWidth="2"></rect>
-                    <text x="214" y="78" fontFamily="inherit" fontSize="40" fontWeight="800" fill="#2d6a46">B</text>
-                    <rect x="214" y="96" width="86" height="6" rx="3" fill="#dde7df"></rect>
-                    <rect x="214" y="110" width="64" height="6" rx="3" fill="#e7eee8"></rect>
-                    <rect x="214" y="124" width="74" height="6" rx="3" fill="#e7eee8"></rect>
-                  </g>
-                  <g transform="translate(300 120)">
-                    <rect x="0" y="0" width="44" height="44" rx="9" fill="#ffffff" stroke="#cfe0d3" strokeWidth="2"></rect>
-                    <rect x="10" y="24" width="6" height="12" rx="2" fill="#8fc0a1"></rect>
-                    <rect x="19" y="16" width="6" height="20" rx="2" fill="#5a9b74"></rect>
-                    <rect x="28" y="9" width="6" height="27" rx="2" fill="#2d6a46"></rect>
-                  </g>
-                  <g>
-                    <circle cx="186" cy="146" r="34" fill="#ffffff" fillOpacity="0.5" stroke="#2d6a46" strokeWidth="6"></circle>
-                    <line x1="210" y1="170" x2="236" y2="196" stroke="#2d6a46" strokeWidth="11" strokeLinecap="round"></line>
+
+                  {/* 채점 완료 뱃지 */}
+                  <g filter="url(#bidapShadowSm)">
+                    <circle cx="196" cy="62" r="22" fill="url(#bidapBadge)" />
+                    <path d="M186 62.5 l6.5 6.5 L208 53.5" stroke="#ffffff" strokeWidth="3.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
                   </g>
                 </svg>
               </div>
