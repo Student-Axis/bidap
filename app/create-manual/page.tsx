@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { auth } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { saveAnswerSheet } from "@/app/actions";
@@ -176,6 +176,8 @@ function syncExamScorePoints(
 
 export default function CreateManualPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const returnTo = searchParams.get("returnTo");
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -362,7 +364,7 @@ export default function CreateManualPage() {
       };
 
       const result = await saveAnswerSheet(sheetPayload);
-      router.push(`/grading/${result.id}`);
+      router.push(returnTo ?? `/grading/${result.id}`);
     } catch (error) {
       console.error(error);
       alert("저장 과정에서 에러가 발생했습니다.");

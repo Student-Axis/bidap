@@ -150,7 +150,7 @@ export default function AddRoomSheetPage() {
             </button>
             <button
               type="button"
-              onClick={() => router.push("/create-manual")}
+              onClick={() => router.push(`/create-manual?returnTo=/rooms/${roomId}/add-sheet`)}
               className="h-12 border border-[#cfd7cc] bg-white text-sm font-black text-[#566158]"
             >
               새 문제집/모고 만들기
