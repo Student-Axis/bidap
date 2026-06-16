@@ -814,22 +814,23 @@ export default function DashboardPage() {
 
   return (
       <main className="min-h-screen overflow-x-hidden bg-[#f7f8f4] text-[#17201b]">
-        <header className="border-b border-[#d9ded4] bg-white">
-        <div className="mx-auto flex max-w-7xl flex-nowrap items-center justify-between gap-2 px-2.5 py-3 sm:gap-3 sm:px-5 sm:py-4">
-          <div className="flex min-w-0 items-center gap-2">
+        <header className="sticky top-0 z-20 border-b border-[#e9ece9] bg-white">
+        <div className="mx-auto flex max-w-[1400px] flex-nowrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-7 lg:h-[70px] lg:py-0">
+          <div className="flex min-w-0 items-center gap-2 lg:gap-3">
+            <span className="hidden h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] bg-[#214832] text-[22px] font-extrabold leading-none text-white lg:flex">B</span>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icon.svg" alt="비답" className="h-8 w-8 shrink-0" />
-            <span className="truncate text-base font-black text-[#101612] sm:text-lg">비답 대시보드</span>
-            <span className="hidden rounded bg-[#eef6e9] px-2 py-0.5 text-[10px] font-black text-[#214832] sm:inline">BIDAP DASHBOARD</span>
+            <img src="/icon.svg" alt="비답" className="h-8 w-8 shrink-0 lg:hidden" />
+            <span className="truncate text-base font-black tracking-[-0.5px] text-[#1f2a23] sm:text-lg lg:text-[21px]">비답 대시보드</span>
+            <span className="hidden rounded-full bg-[#e4efe6] px-2.5 py-1 text-[10px] font-bold tracking-[0.5px] text-[#3a7a52] sm:inline lg:text-[11px]">BIDAP DASHBOARD</span>
           </div>
-          <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1 text-[11px] sm:gap-2 sm:text-xs">
-            <span className="hidden max-w-[240px] truncate font-semibold text-[#566158] sm:inline">
+          <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1 text-[11px] sm:gap-2.5 sm:text-xs lg:text-[13px]">
+            <span className="hidden max-w-[240px] truncate font-semibold text-[#5a675d] sm:inline">
               {profile?.nickname || user?.email || (user?.isAnonymous ? "익명 사용자" : "체험 모드 회원")}
             </span>
             <button
               type="button"
               onClick={() => router.push("/mypage")}
-              className="h-10 whitespace-nowrap border border-[#214832] bg-white px-2 font-black text-[#214832] transition hover:bg-[#f2faf3] sm:h-auto sm:px-2.5 sm:py-1.5"
+              className="h-10 whitespace-nowrap rounded-full border-[1.5px] border-[#cfd8d0] bg-transparent px-3 font-semibold text-[#36443b] transition hover:border-[#2d6a46] hover:bg-[#eef3ef] sm:h-auto sm:px-4 sm:py-2"
             >
               내 정보
             </button>
@@ -837,14 +838,14 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => router.push("/admin")}
-                className="h-10 whitespace-nowrap border border-[#214832] bg-[#eef6e9] px-2 font-black text-[#214832] transition hover:bg-[#dff3e2] sm:h-auto sm:px-2.5 sm:py-1.5"
+                className="h-10 whitespace-nowrap rounded-full border-[1.5px] border-[#2d6a46] bg-[#e4efe6] px-3 font-bold text-[#2d6a46] transition hover:bg-[#dbe9de] sm:h-auto sm:px-4 sm:py-2"
               >
                 관리자
               </button>
             )}
             <button
               onClick={handleLogout}
-              className="h-10 whitespace-nowrap border border-[#cfd7cc] bg-white px-2 font-bold transition hover:bg-red-50 hover:text-red-600 cursor-pointer sm:h-auto sm:px-2.5 sm:py-1.5"
+              className="h-10 whitespace-nowrap rounded-full border-[1.5px] border-[#cfd8d0] bg-transparent px-3 font-semibold text-[#36443b] transition hover:border-red-300 hover:bg-red-50 hover:text-red-600 cursor-pointer sm:h-auto sm:px-4 sm:py-2"
             >
               로그아웃
             </button>
@@ -852,10 +853,144 @@ export default function DashboardPage() {
         </div>
       </header>
 
-      <section className="mx-auto max-w-7xl px-0 py-3 sm:px-5 sm:py-5">
-        <div className="grid gap-3 sm:gap-4">
-          <div className="grid gap-3">
-            <div className="overflow-hidden border border-[#cfd7cc] bg-white p-2 shadow-xs sm:overflow-x-auto sm:p-3">
+      <section className="mx-auto max-w-[1400px] px-0 py-3 sm:px-7 sm:py-6">
+        <div className="lg:flex lg:items-start lg:gap-7">
+
+          {/* 데스크톱 좌측 사이드바 */}
+          <aside className="hidden w-[248px] shrink-0 flex-col rounded-2xl border border-[#e9ece9] bg-white p-[18px] lg:flex">
+            <nav className="flex flex-col gap-1">
+              <button
+                onClick={() => router.push("/create-ocr")}
+                className="flex items-center gap-3 rounded-xl bg-[#eef4ef] px-3.5 py-3 text-[15px] font-bold text-[#2d6a46]"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                OCR 촬영 스캔
+              </button>
+              <button
+                onClick={() => router.push("/create-manual")}
+                className="flex items-center gap-3 rounded-xl bg-transparent px-3.5 py-3 text-[15px] font-semibold text-[#57645a] transition hover:bg-[#f3f5f3] hover:text-[#2d6a46]"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path></svg>
+                수동 OMR 기입
+              </button>
+              <button
+                onClick={() => router.push("/shared")}
+                className="flex items-center gap-3 rounded-xl bg-transparent px-3.5 py-3 text-[15px] font-semibold text-[#57645a] transition hover:bg-[#f3f5f3] hover:text-[#2d6a46]"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path></svg>
+                공유 답지 찾기
+              </button>
+              <button
+                onClick={() => router.push("/progress")}
+                className="flex items-center gap-3 rounded-xl bg-transparent px-3.5 py-3 text-[15px] font-semibold text-[#57645a] transition hover:bg-[#f3f5f3] hover:text-[#2d6a46]"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><rect x="7" y="11" width="3" height="6"></rect><rect x="13" y="7" width="3" height="10"></rect></svg>
+                문제집별 현황
+              </button>
+              <button
+                onClick={() => router.push("/rooms")}
+                className="flex items-center gap-3 rounded-xl bg-transparent px-3.5 py-3 text-[15px] font-semibold text-[#57645a] transition hover:bg-[#f3f5f3] hover:text-[#2d6a46]"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11"></path></svg>
+                스터디 방
+              </button>
+            </nav>
+          </aside>
+
+          {/* 콘텐츠 컬럼 */}
+          <div className="min-w-0 flex-1">
+
+            {/* 데스크톱 환영 배너 */}
+            <section className="relative mb-[34px] hidden overflow-hidden rounded-[20px] border border-[#e6ece6] bg-gradient-to-br from-[#f1f6f1] to-[#eef4ee] px-10 py-[38px] lg:block">
+              <div className="relative z-[2] max-w-[560px]">
+                <h2 className="mb-3 text-[32px] font-extrabold tracking-[-0.6px] text-[#1f2a23]">안녕하세요! 👋</h2>
+                <p className="mb-[26px] text-base font-medium text-[#5d6a61]">오늘도 시험 대비를 효율적으로 시작해보세요.</p>
+                <div className="flex flex-wrap gap-3.5">
+                  <button
+                    onClick={() => router.push("/create-ocr")}
+                    className="inline-flex items-center gap-2.5 rounded-[13px] bg-[#2d6a46] px-6 py-3.5 text-base font-bold text-white transition hover:bg-[#25613f]"
+                  >
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                    OCR 스캔 시작
+                  </button>
+                  <button
+                    onClick={() => router.push("/create-manual")}
+                    className="inline-flex items-center gap-2.5 rounded-[13px] border-[1.5px] border-[#c4d2c8] bg-white px-6 py-3.5 text-base font-bold text-[#2d6a46] transition hover:border-[#2d6a46] hover:bg-[#f3f8f4]"
+                  >
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
+                    정답지 만들기
+                  </button>
+                </div>
+              </div>
+              <div className="pointer-events-none absolute right-[38px] top-1/2 z-[1] -translate-y-1/2">
+                <svg width="360" height="220" viewBox="0 0 360 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="120" cy="60" r="80" fill="#e3eee5" opacity="0.55"></circle>
+                  <circle cx="300" cy="170" r="55" fill="#e3eee5" opacity="0.5"></circle>
+                  <g transform="rotate(-7 110 110)">
+                    <rect x="48" y="36" width="124" height="158" rx="12" fill="#ffffff" stroke="#cfe0d3" strokeWidth="2"></rect>
+                    <rect x="66" y="56" width="54" height="7" rx="3.5" fill="#8fc0a1"></rect>
+                    <rect x="66" y="72" width="78" height="6" rx="3" fill="#dde7df"></rect>
+                    <g fill="none" stroke="#bcd6c4" strokeWidth="2">
+                      <circle cx="74" cy="104" r="6"></circle><circle cx="96" cy="104" r="6"></circle><circle cx="118" cy="104" r="6"></circle><circle cx="140" cy="104" r="6"></circle>
+                      <circle cx="74" cy="128" r="6"></circle><circle cx="118" cy="128" r="6"></circle><circle cx="140" cy="128" r="6"></circle>
+                      <circle cx="74" cy="152" r="6"></circle><circle cx="96" cy="152" r="6"></circle><circle cx="140" cy="152" r="6"></circle>
+                      <circle cx="96" cy="176" r="6"></circle><circle cx="118" cy="176" r="6"></circle><circle cx="140" cy="176" r="6"></circle>
+                    </g>
+                    <circle cx="96" cy="128" r="6" fill="#5a9b74"></circle>
+                    <circle cx="118" cy="152" r="6" fill="#5a9b74"></circle>
+                    <circle cx="74" cy="176" r="6" fill="#5a9b74"></circle>
+                  </g>
+                  <g transform="rotate(6 250 90)">
+                    <rect x="196" y="30" width="132" height="120" rx="12" fill="#ffffff" stroke="#cfe0d3" strokeWidth="2"></rect>
+                    <text x="214" y="78" fontFamily="inherit" fontSize="40" fontWeight="800" fill="#2d6a46">B</text>
+                    <rect x="214" y="96" width="86" height="6" rx="3" fill="#dde7df"></rect>
+                    <rect x="214" y="110" width="64" height="6" rx="3" fill="#e7eee8"></rect>
+                    <rect x="214" y="124" width="74" height="6" rx="3" fill="#e7eee8"></rect>
+                  </g>
+                  <g transform="translate(300 120)">
+                    <rect x="0" y="0" width="44" height="44" rx="9" fill="#ffffff" stroke="#cfe0d3" strokeWidth="2"></rect>
+                    <rect x="10" y="24" width="6" height="12" rx="2" fill="#8fc0a1"></rect>
+                    <rect x="19" y="16" width="6" height="20" rx="2" fill="#5a9b74"></rect>
+                    <rect x="28" y="9" width="6" height="27" rx="2" fill="#2d6a46"></rect>
+                  </g>
+                  <g>
+                    <circle cx="186" cy="146" r="34" fill="#ffffff" fillOpacity="0.5" stroke="#2d6a46" strokeWidth="6"></circle>
+                    <line x1="210" y1="170" x2="236" y2="196" stroke="#2d6a46" strokeWidth="11" strokeLinecap="round"></line>
+                  </g>
+                </svg>
+              </div>
+            </section>
+
+            {/* 데스크톱 주요 기능 카드 */}
+            <h3 className="mb-[18px] hidden text-[19px] font-extrabold tracking-[-0.4px] text-[#1f2a23] lg:block">주요 기능</h3>
+            <div className="mb-[30px] hidden grid-cols-5 gap-[18px] lg:grid">
+              {[
+                { title: "OCR 촬영 스캔", desc: "사진에서 정답 번호 추출", href: "/create-ocr", icon: <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg> },
+                { title: "수동 OMR 기입", desc: "문제집/모의고사/시험지 생성", href: "/create-manual", icon: <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path></svg> },
+                { title: "공유 답지 찾기", desc: "이름 검색 · 링크 · QR", href: "/shared", icon: <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path></svg> },
+                { title: "문제집별 현황", desc: "진행 · 오답 · 완료 확인", href: "/progress", icon: <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><rect x="7" y="11" width="3" height="6"></rect><rect x="13" y="7" width="3" height="10"></rect></svg> },
+                { title: "스터디 방", desc: "친구 진행률 · 공통 문제", href: "/rooms", icon: <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11"></path></svg> },
+              ].map((card) => (
+                <button
+                  key={card.href}
+                  onClick={() => router.push(card.href)}
+                  className="group relative rounded-[18px] border border-[#e9ece9] bg-white px-5 pb-11 pt-[22px] text-left transition hover:-translate-y-0.5 hover:border-[#c4d2c8] hover:shadow-[0_8px_22px_rgba(45,106,70,0.08)]"
+                >
+                  <div className="mb-3.5 flex h-[50px] w-[50px] items-center justify-center rounded-full bg-[#e8f1ea] text-[#2d6a46]">
+                    {card.icon}
+                  </div>
+                  <div className="mb-[7px] text-base font-extrabold text-[#1f2a23]">{card.title}</div>
+                  <div className="text-[13.5px] font-medium leading-[1.5] text-[#6f7d72]">{card.desc}</div>
+                  <span className="absolute bottom-4 right-[18px] text-[#9aa8a0]">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* 모바일/태블릿 액션 스트립 (기존 유지) */}
+            <div className="mb-3 grid gap-3 lg:hidden">
+              <div className="overflow-hidden border border-[#cfd7cc] bg-white p-2 shadow-xs sm:overflow-x-auto sm:p-3">
               <div className="grid grid-cols-3 items-stretch gap-2 sm:flex sm:min-w-max">
                 <button
                   onClick={() => router.push("/create-ocr")}
@@ -898,10 +1033,10 @@ export default function DashboardPage() {
 
           </div>
 
-          <div className="min-w-0 border border-[#cfd7cc] bg-white p-2.5 shadow-xs sm:p-4">
+          <div className="min-w-0 border border-[#cfd7cc] bg-white p-2.5 shadow-xs sm:p-4 lg:rounded-[18px] lg:border-[#e9ece9] lg:p-6 lg:shadow-none">
             <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-3 lg:flex-row lg:items-end lg:justify-between">
               <div>
-                <h2 className="text-base font-black text-[#101612]">내 저장 정답지</h2>
+                <h2 className="text-base font-black text-[#101612] lg:text-[17px] lg:font-extrabold lg:text-[#1f2a23]">내 저장 정답지</h2>
                 <p className="mt-0.5 text-xs font-semibold text-[#667067]">
                   {filteredSheets.length}개 표시 중 · 전체 {mySheets.length}개
                 </p>
@@ -966,6 +1101,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
+          </div>
         </div>
       </section>
       {!groupEditor && !shareDialog && (
