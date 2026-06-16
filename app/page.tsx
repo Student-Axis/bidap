@@ -903,7 +903,7 @@ export default function DashboardPage() {
             {/* 데스크톱 환영 배너 */}
             <section className="relative mb-[34px] hidden overflow-hidden rounded-[20px] border border-[#e6ece6] bg-gradient-to-br from-[#f1f6f1] to-[#eef4ee] px-10 py-[38px] lg:block">
               <div className="relative z-[2] max-w-[560px]">
-                <h2 className="mb-3 text-[32px] font-extrabold tracking-[-0.6px] text-[#1f2a23]">안녕하세요! 👋</h2>
+                <h2 className="mb-3 text-[32px] font-extrabold tracking-[-0.6px] text-[#1f2a23]">안녕하세요!</h2>
                 <p className="mb-[26px] text-base font-medium text-[#5d6a61]">오늘도 시험 대비를 효율적으로 시작해보세요.</p>
                 <div className="flex flex-wrap gap-3.5">
                   <button
@@ -1108,11 +1108,11 @@ export default function DashboardPage() {
         <button
           type="button"
           onClick={() => openGroupEditor()}
-          className="bidap-dashboard-fab flex h-16 w-16 items-center justify-center rounded-full border border-[#214832] bg-[#214832] text-3xl font-black leading-none text-white shadow-xl transition hover:bg-[#183625]"
+          className="bidap-dashboard-fab flex h-[60px] w-[60px] items-center justify-center rounded-full bg-[#2d6a46] leading-none text-white transition hover:bg-[#25613f]"
           aria-label="정답지 그룹 만들기"
           title="그룹 만들기"
         >
-          +
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
         </button>
       )}
       {groupEditor && (
