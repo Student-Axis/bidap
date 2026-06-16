@@ -1165,6 +1165,11 @@ export async function updateAnswerSheet(
     WHERE sheet_id = ${sheetId} AND user_id = ${data.userId}
   `;
 
+  await sql`
+    DELETE FROM answer_attempts
+    WHERE sheet_id = ${sheetId} AND user_id = ${data.userId}
+  `;
+
   return result[0];
 }
 
