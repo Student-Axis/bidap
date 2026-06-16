@@ -92,6 +92,8 @@ export default function OmrLayout({
   const [internalMobileActiveIndex, setInternalMobileActiveIndex] = useState(0);
   const activeDesktopSlotRef = useRef<HTMLDivElement | null>(null);
   const activeMobileCardRef = useRef<HTMLDivElement | null>(null);
+  const mobileShortInputRef = useRef<HTMLInputElement | null>(null);
+  const prevActiveKindRef = useRef<string | null>(null);
   const currentMobileActiveIndex = mobileActiveIndex ?? internalMobileActiveIndex;
   const activeIndex =
     answersList.length === 0
@@ -170,6 +172,14 @@ export default function OmrLayout({
 
     setInternalMobileActiveIndex(next);
   }, [activeIndex, answersList.length, onMobileActiveIndexChange]);
+
+  useEffect(() => {
+    const currentKind = activeItem?.kind ?? null;
+    if (prevActiveKindRef.current === "choice" && currentKind === "short") {
+      window.setTimeout(() => mobileShortInputRef.current?.focus(), 0);
+    }
+    prevActiveKindRef.current = currentKind;
+  }, [activeItem?.kind]);
 
   useEffect(() => {
     if (!focusActiveQuestionSignal) {
@@ -773,6 +783,7 @@ export default function OmrLayout({
               ) : (
                 <div className="w-full max-w-xs">
                   <input
+                    ref={mobileShortInputRef}
                     type="text"
                     data-omr-answer-input="true"
                     value={userAnswers[answersList[activeIndex].number] ?? ""}
