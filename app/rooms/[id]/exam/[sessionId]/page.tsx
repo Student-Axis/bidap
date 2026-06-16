@@ -756,7 +756,7 @@ export default function RoomExamPage() {
                   setUserAnswers(next);
                   void syncProgress(next, false);
                 }}
-                isGraded={finished}
+                isGraded={finished && !reviewEditing}
                 answersLocked={answersLocked}
                 lockedQuestionNumbers={correctQuestionNumbers}
                 actionLabel={finished ? (reviewEditing ? "수정 답안 재채점" : "오답 수정하기") : "내 시험 종료"}

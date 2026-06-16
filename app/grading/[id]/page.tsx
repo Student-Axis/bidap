@@ -735,6 +735,15 @@ export default function GradingPage() {
     moveToWorkbookIndex((prev) => prev + direction);
   };
 
+  const handleNextWorkbook = () => {
+    const nextUnsolved = findNextWorkbookUnsolvedIndex(workbookIndex, userAnswers, workbookSubmitted);
+    if (nextUnsolved >= 0) {
+      moveToWorkbookIndex(nextUnsolved);
+    } else {
+      moveWorkbook(1);
+    }
+  };
+
   const activeOmrItem = studyMode === "workbook" ? null : answersList[omrMobileIndex];
   const activeOmrWrongAttempts = activeOmrItem
     ? wrongAttemptsByQuestion.get(activeOmrItem.number) ?? []
@@ -915,14 +924,14 @@ export default function GradingPage() {
                   <button
                     type="button"
                     onClick={submitWorkbookAnswer}
-                    disabled={currentWorkbookSubmitted}
+                    disabled={currentWorkbookSubmitted || !currentWorkbookValue.trim()}
                     className="px-5 py-2 bg-[#214832] text-white text-xs font-bold hover:bg-[#153021] cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     이 문제 채점
                   </button>
                   <button
                     type="button"
-                    onClick={() => moveWorkbook(1)}
+                    onClick={handleNextWorkbook}
                     disabled={workbookIndex === answersList.length - 1}
                     className="px-4 py-2 border border-[#cfd7cc] bg-white text-xs font-bold text-[#566158] disabled:opacity-40 cursor-pointer"
                   >
@@ -943,14 +952,14 @@ export default function GradingPage() {
                     <button
                       type="button"
                       onClick={submitWorkbookAnswer}
-                      disabled={currentWorkbookSubmitted}
+                      disabled={currentWorkbookSubmitted || !currentWorkbookValue.trim()}
                       className="h-12 border border-[#214832] bg-[#214832] text-sm font-black text-white disabled:opacity-45"
                     >
                       이 문제 채점
                     </button>
                     <button
                       type="button"
-                      onClick={() => moveWorkbook(1)}
+                      onClick={handleNextWorkbook}
                       disabled={workbookIndex === answersList.length - 1}
                       className="h-12 border border-[#214832] bg-white text-sm font-black text-[#214832] disabled:opacity-40"
                     >
