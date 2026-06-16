@@ -21,10 +21,16 @@ type StoredAnswer = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
-type VisionExtractedAnswer = {
+
+// Gemini Vision 추출 결과 (answer-extractor 스키마와 동일)
+type GeminiItem = {
   number: number;
-  answer: string | number;
-  kind?: "choice" | "short";
+  answer: string;
+  score?: number | null;
+};
+type GeminiUnit = {
+  unit: string;
+  items: GeminiItem[];
 };
 
 function createShareToken() {
@@ -43,32 +49,173 @@ function stripJsonFence(text: string) {
     .trim();
 }
 
-function pickJsonObject(text: string) {
-  const cleanText = stripJsonFence(text);
-  const start = cleanText.indexOf("{");
-  const end = cleanText.lastIndexOf("}");
-  if (start >= 0 && end > start) {
-    return cleanText.slice(start, end + 1);
-  }
-  return cleanText;
+const GEMINI_VISION_PROMPT = `너는 한국 문제집 "빠른 답지" 이미지를 읽어 정답을 구조화하는 OCR 엔진이다.
+이미지에는 보통 [문항번호][정답]이 격자/표 형태로 빽빽하게 배열돼 있다.
+
+규칙:
+- 객관식 정답은 동그라미 숫자(①②③④⑤)를 **그대로** 출력한다. 1,2,3 같은 맨숫자로 바꾸지 마라.
+- 단답/서술형 정답은 보이는 그대로 출력한다 (예: "x=3", "ㄱ,ㄷ", "5/2").
+- 단원/대단원 제목이 보이면 unit으로 묶고, 없으면 unit을 "전체"로 한다.
+- 배점이 명시돼 있으면(예: (3점)) score에 숫자로, 없으면 null.
+- 번호는 빠짐없이, 작은 번호부터 순서대로. 흐리거나 애매해도 최선으로 추정하라.
+- 이미지에 없는 문항을 지어내지 마라.
+
+반드시 지정된 JSON 스키마로만 응답한다.`;
+
+const GEMINI_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    units: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          unit: { type: "string" },
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                number: { type: "integer" },
+                answer: { type: "string" },
+                score: { type: "integer", nullable: true },
+              },
+              required: ["number", "answer"],
+            },
+          },
+        },
+        required: ["unit", "items"],
+      },
+    },
+  },
+  required: ["units"],
+};
+
+const CIRCLE_DIGIT_MAP: Record<string, string> = {
+  "①": "1", "②": "2", "③": "3", "④": "4", "⑤": "5",
+};
+
+function normalizeAnswerText(raw: string) {
+  return String(raw ?? "")
+    .trim()
+    .replace(/[①②③④⑤]/g, (match) => CIRCLE_DIGIT_MAP[match] ?? match);
 }
 
-function buildScanResultFromAiJson(content: string) {
-  let parsed: {
-    title?: string;
-    pageLabel?: string;
-    answers?: VisionExtractedAnswer[];
-    warnings?: string[];
-  };
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-  try {
-    parsed = JSON.parse(pickJsonObject(content));
-  } catch (error) {
-    console.error(content, error);
-    throw new Error("AI 응답을 JSON으로 해석하지 못했습니다.");
+// Gemini Vision 호출. 이미지(base64) → { units } 구조 JSON.
+// GEMINI_API_KEY는 서버 환경변수에서만 읽어 클라이언트에 노출되지 않는다.
+async function extractWithGemini(data: { mimeType: string; base64: string }): Promise<GeminiUnit[]> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY 환경 변수가 없습니다.");
   }
 
-  const answers = normalizeVisionAnswers(parsed.answers ?? []);
+  const model = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const body = {
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { text: GEMINI_VISION_PROMPT },
+          { inline_data: { mime_type: data.mimeType, data: data.base64 } },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0,
+      response_mime_type: "application/json",
+      response_schema: GEMINI_RESPONSE_SCHEMA,
+    },
+  };
+
+  const retryDelays = [0, 1500, 4000];
+  let lastError: Error | null = null;
+
+  for (let attempt = 0; attempt < retryDelays.length; attempt += 1) {
+    if (retryDelays[attempt]) {
+      await sleep(retryDelays[attempt]);
+    }
+
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (response.status === 429 || response.status === 503) {
+      lastError = new Error("Gemini 요청이 많아 잠시 제한되었습니다. 잠시 후 다시 시도해 주세요.");
+      continue;
+    }
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      if (response.status === 400 || response.status === 403) {
+        throw new Error("Gemini 인증에 실패했습니다. GEMINI_API_KEY를 확인해 주세요.");
+      }
+      throw new Error(`Gemini 스캔 실패: ${response.status} ${errorText.slice(0, 300)}`);
+    }
+
+    const result = await response.json();
+    const text = String(
+      result?.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text ?? "").join("") ?? "",
+    );
+    if (!text.trim()) {
+      throw new Error("Gemini가 빈 응답을 반환했습니다.");
+    }
+
+    let parsed: { units?: GeminiUnit[] };
+    try {
+      parsed = JSON.parse(stripJsonFence(text));
+    } catch (error) {
+      console.error(text, error);
+      throw new Error("AI 응답을 JSON으로 해석하지 못했습니다.");
+    }
+
+    return parsed.units ?? [];
+  }
+
+  throw lastError ?? new Error("Gemini 스캔에 실패했습니다.");
+}
+
+// Gemini { units } → bidap ScanResult 변환.
+// 단원 정보를 unitName/isUnitStart/unitRowSpan에 채워 넣는다.
+function buildScanResultFromGeminiUnits(units: GeminiUnit[]) {
+  const flat: StoredAnswer[] = [];
+
+  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+    const unit = units[unitIndex];
+    const unitName = (unit.unit || "전체").trim();
+    const hasNamedUnit = units.length > 1 || (unitName !== "" && unitName !== "전체");
+    const validItems = (unit.items ?? [])
+      .map((item) => ({ number: Number(item.number), answer: normalizeAnswerText(item.answer) }))
+      .filter((item) => Number.isFinite(item.number) && item.number > 0 && item.answer !== "")
+      .sort((left, right) => left.number - right.number);
+
+    validItems.forEach((item, indexInUnit) => {
+      flat.push({
+        number: item.number,
+        answer: item.answer,
+        kind: /^[1-5]$/.test(item.answer) ? "choice" : "short",
+        confidence: 92,
+        column: 1,
+        unitName: hasNamedUnit ? unitName : undefined,
+        unitIndex: hasNamedUnit ? unitIndex : undefined,
+        unitRowSpan: hasNamedUnit ? validItems.length : undefined,
+        isUnitStart: hasNamedUnit && indexInUnit === 0,
+      });
+    });
+  }
+
+  // 번호 기준 중복 제거 (앞선 단원 우선)
+  const seen = new Set<number>();
+  const answers = flat
+    .filter((item) => (seen.has(item.number) ? false : seen.add(item.number)))
+    .sort((left, right) => left.number - right.number);
+
   if (answers.length === 0) {
     throw new Error("추출된 정답 번호가 없습니다. 더 선명한 이미지로 다시 시도해 주세요.");
   }
@@ -80,124 +227,25 @@ function buildScanResultFromAiJson(content: string) {
     column: Math.floor(index / perColumn) + 1,
   }));
 
+  const unitLabels = Array.from(
+    new Set(
+      answersWithColumns
+        .map((item) => item.unitName)
+        .filter((name): name is string => Boolean(name)),
+    ),
+  );
+
   return {
-    title: parsed.title?.trim() || "AI 빠답 스캔",
-    pageLabel: parsed.pageLabel?.trim() || `${answersWithColumns[0].number}-${answersWithColumns[answersWithColumns.length - 1].number}`,
+    title: "AI 빠답 스캔",
+    pageLabel: `${answersWithColumns[0].number}-${answersWithColumns[answersWithColumns.length - 1].number}`,
     columns: inferredColumns,
     answers: answersWithColumns,
     warnings: [
-      "AI 이미지/PDF 스캔으로 추출했습니다. 저장 전 번호와 답을 확인해 주세요.",
-      ...(parsed.warnings ?? []),
+      "AI 이미지 스캔으로 추출했습니다. 저장 전 번호와 답을 확인해 주세요.",
+      ...(unitLabels.length > 0 ? [`인식된 단원: ${unitLabels.join(", ")}`] : []),
     ],
-    ocrText: content,
+    ocrText: JSON.stringify(units),
   };
-}
-
-function createAnswerScanPrompt() {
-  return [
-    "너는 한국 문제집/시험지의 빠른정답 이미지를 읽어 정답 데이터 JSON을 만드는 비전 모델이다.",
-    "이미지를 직접 보고 빠른정답/정답표/답안표 영역에서 문항 번호와 그 옆의 정답만 추출해.",
-    "문제 본문, 해설, 페이지 번호, 보기 번호, 단원 번호, 점수, 제목 안의 숫자는 절대 answers에 넣지 마.",
-    "문항 번호가 1번부터 시작하지 않을 수 있다. 보이는 문항 번호 그대로 유지해.",
-    "표가 여러 열이면 각 열의 문항 번호와 바로 옆/근처의 답을 같은 쌍으로 묶어.",
-    "동그라미 숫자 ①②③④⑤, 원 안 숫자, 괄호 숫자는 모두 1~5 문자열로 변환해.",
-    "객관식 답은 kind를 choice로 둬. 주관식/분수/기호/숫자 답은 kind를 short로 둬.",
-    "확실하지 않은 문항은 억지로 만들지 말고 warnings에 적어.",
-    "반드시 JSON 객체만 반환해. 마크다운, 설명, 코드블록 금지.",
-    '반환 형식: {"title":"빠른정답","pageLabel":"이미지에서 보이는 과목/범위 또는 문항범위","answers":[{"number":42,"answer":"5","kind":"choice"}],"warnings":[]}',
-  ].join("\n");
-}
-
-function getOpenAiApiKey() {
-  return process.env.OPENAI_API_KEY || process.env.OPENAIKAPIKEY || "";
-}
-
-async function extractWithOpenAi(data: { mimeType: string; dataUrl: string }, prompt: string) {
-  const apiKey = getOpenAiApiKey();
-  const model = process.env.OPENAI_VISION_MODEL ?? "gpt-4o-mini";
-  if (!apiKey) {
-    throw new Error("OPENAI_API_KEY 또는 OPENAIKAPIKEY 환경 변수가 없습니다.");
-  }
-
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: prompt },
-            { type: "image_url", image_url: { url: data.dataUrl } },
-          ],
-        },
-      ],
-      temperature: 0,
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    if (response.status === 401) {
-      throw new Error("OpenAI 인증에 실패했습니다. OPENAI_API_KEY 또는 OPENAIKAPIKEY를 확인해 주세요.");
-    }
-    if (response.status === 429) {
-      let openAiErrorType = "";
-      let openAiErrorMessage = "";
-      try {
-        const parsed = JSON.parse(errorText) as { error?: { type?: string; message?: string } };
-        openAiErrorType = parsed.error?.type ?? "";
-        openAiErrorMessage = parsed.error?.message ?? "";
-      } catch {
-        openAiErrorMessage = errorText;
-      }
-
-      if (openAiErrorType === "insufficient_quota" || openAiErrorMessage.toLowerCase().includes("quota")) {
-        throw new Error(
-          "OPENAI_QUOTA_EXHAUSTED::OpenAI API 사용량 한도 또는 결제 크레딧이 부족합니다. OpenAI Platform의 Billing/Usage에서 결제 수단과 잔액을 확인해 주세요.",
-        );
-      }
-
-      throw new Error("OpenAI 요청이 너무 많아 잠시 제한되었습니다. 잠시 후 다시 시도해 주세요.");
-    }
-    throw new Error(`OpenAI 스캔 실패: ${response.status} ${errorText.slice(0, 300)}`);
-  }
-
-  const result = await response.json();
-  const content = String(result.choices?.[0]?.message?.content ?? "");
-  if (!content.trim()) {
-    throw new Error("OpenAI가 빈 응답을 반환했습니다.");
-  }
-  return content;
-}
-
-function normalizeVisionAnswers(rawAnswers: VisionExtractedAnswer[]) {
-  return rawAnswers
-    .map((item, index) => {
-      const number = Number(item.number);
-      const answer = String(item.answer ?? "").replace(/[①②③④⑤]/g, (match) => {
-        return { "①": "1", "②": "2", "③": "3", "④": "4", "⑤": "5" }[match] ?? match;
-      }).replace(/[^\d./+-]/g, "");
-
-      if (!Number.isFinite(number) || number <= 0 || !answer) {
-        return null;
-      }
-
-      return {
-        number,
-        answer,
-        kind: item.kind ?? (/^[1-5]$/.test(answer) ? ("choice" as const) : ("short" as const)),
-        confidence: 92,
-        column: Math.floor(index / 20) + 1,
-      };
-    })
-    .filter((item): item is StoredAnswer => Boolean(item))
-    .sort((left, right) => left.number - right.number);
 }
 
 function getDb() {
@@ -723,11 +771,13 @@ export async function extractAnswersWithVision(data: {
     throw new Error("AI 이미지 스캔은 현재 이미지 파일만 지원합니다. PDF는 이미지로 변환해서 올려 주세요.");
   }
 
-  const prompt = createAnswerScanPrompt();
-  const scanInput = { mimeType: data.mimeType, dataUrl: data.dataUrl };
-  const content = await extractWithOpenAi(scanInput, prompt);
+  const commaIndex = data.dataUrl.indexOf(",");
+  const base64 = commaIndex >= 0 ? data.dataUrl.slice(commaIndex + 1) : data.dataUrl;
+  const mimeMatch = /^data:([^;,]+)[;,]/.exec(data.dataUrl);
+  const mimeType = mimeMatch?.[1] || data.mimeType || "image/png";
 
-  return buildScanResultFromAiJson(content);
+  const units = await extractWithGemini({ mimeType, base64 });
+  return buildScanResultFromGeminiUnits(units);
 }
 
 export async function saveAnswerSheet(data: {
