@@ -824,8 +824,13 @@ export default function DashboardPage() {
             <span className="hidden rounded-full bg-[#e4efe6] px-2.5 py-1 text-[10px] font-bold tracking-[0.5px] text-[#3a7a52] sm:inline lg:text-[11px]">BIDAP DASHBOARD</span>
           </div>
           <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1 text-[11px] sm:gap-2.5 sm:text-xs lg:text-[13px]">
-            <span className="hidden max-w-[240px] truncate font-semibold text-[#5a675d] sm:inline">
-              {profile?.nickname || user?.email || (user?.isAnonymous ? "익명 사용자" : "체험 모드 회원")}
+            <span className="hidden items-center gap-2 sm:flex">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#e4efe6] text-[12px] font-extrabold text-[#2d6a46]">
+                {(profile?.nickname || user?.email || (user?.isAnonymous ? "익" : "체")).trim().charAt(0).toUpperCase()}
+              </span>
+              <span className="max-w-[200px] truncate font-semibold text-[#5a675d]">
+                {profile?.nickname || user?.email || (user?.isAnonymous ? "익명 사용자" : "체험 모드 회원")}
+              </span>
             </span>
             <button
               type="button"
@@ -963,7 +968,7 @@ export default function DashboardPage() {
 
             {/* 데스크톱 주요 기능 카드 */}
             <h3 className="mb-[18px] hidden text-[19px] font-extrabold tracking-[-0.4px] text-[#1f2a23] lg:block">주요 기능</h3>
-            <div className="mb-[30px] hidden grid-cols-5 gap-[18px] lg:grid">
+            <div className="mb-[30px] hidden gap-[18px] lg:grid lg:[grid-template-columns:repeat(auto-fit,minmax(190px,1fr))]">
               {[
                 { title: "OCR 촬영 스캔", desc: "사진에서 정답 번호 추출", href: "/create-ocr", icon: <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg> },
                 { title: "수동 OMR 기입", desc: "문제집/모의고사/시험지 생성", href: "/create-manual", icon: <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path></svg> },
@@ -974,13 +979,13 @@ export default function DashboardPage() {
                 <button
                   key={card.href}
                   onClick={() => router.push(card.href)}
-                  className="group relative rounded-[18px] border border-[#e9ece9] bg-white px-5 pb-11 pt-[22px] text-left transition hover:-translate-y-0.5 hover:border-[#c4d2c8] hover:shadow-[0_8px_22px_rgba(45,106,70,0.08)]"
+                  className="group relative flex min-h-[156px] flex-col rounded-[18px] border border-[#e9ece9] bg-white px-5 pb-12 pt-[22px] text-left transition hover:-translate-y-0.5 hover:border-[#c4d2c8] hover:shadow-[0_8px_22px_rgba(45,106,70,0.08)]"
                 >
                   <div className="mb-3.5 flex h-[50px] w-[50px] items-center justify-center rounded-full bg-[#e8f1ea] text-[#2d6a46]">
                     {card.icon}
                   </div>
                   <div className="mb-[7px] text-base font-extrabold text-[#1f2a23]">{card.title}</div>
-                  <div className="text-[13.5px] font-medium leading-[1.5] text-[#6f7d72]">{card.desc}</div>
+                  <div className="text-[13.5px] font-medium leading-[1.4] text-[#6f7d72]">{card.desc}</div>
                   <span className="absolute bottom-4 right-[18px] text-[#9aa8a0]">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>
                   </span>
@@ -1108,10 +1113,13 @@ export default function DashboardPage() {
         <button
           type="button"
           onClick={() => openGroupEditor()}
-          className="bidap-dashboard-fab flex h-[60px] w-[60px] items-center justify-center rounded-full bg-[#2d6a46] leading-none text-white transition hover:bg-[#25613f]"
+          className="bidap-dashboard-fab group flex h-[60px] w-[60px] items-center justify-center rounded-full bg-[#2d6a46] leading-none text-white transition hover:bg-[#25613f]"
           aria-label="정답지 그룹 만들기"
           title="그룹 만들기"
         >
+          <span className="pointer-events-none absolute right-[72px] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-lg bg-[#1f2a23] px-3 py-1.5 text-xs font-bold text-white opacity-0 shadow-lg transition duration-150 group-hover:opacity-100">
+            그룹 만들기
+          </span>
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
         </button>
       )}
