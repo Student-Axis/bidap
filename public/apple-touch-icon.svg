@@ -1,0 +1,16 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">BIDAP apple touch icon</title>
+  <desc id="desc">Full-bleed cream tile with the green answer-sheet B mark; iOS applies its own rounded corners.</desc>
+  <rect width="512" height="512" fill="#F7F8F4"/>
+  <!-- B mark (96 units), glyph bbox x[24,74] y[18,85] centered on 512 -->
+  <g transform="translate(50 40) scale(4.2)">
+    <path d="M24 18H51C63.7 18 72 25.1 72 36.2C72 42.6 68.8 47.5 63.8 50.3C69.9 53 74 58.7 74 66C74 77.5 65.6 85 52.4 85H24V18Z" fill="#214832"/>
+    <path d="M39 31H51.2C55.7 31 58.7 33.6 58.7 37.7C58.7 41.8 55.7 44.4 51.2 44.4H39V31Z" fill="#F7F8F4"/>
+    <path d="M39 58.5H53.1C57.9 58.5 61 61.2 61 65.6C61 70 57.9 72.8 53.1 72.8H39V58.5Z" fill="#F7F8F4"/>
+    <circle cx="44" cy="37.7" r="3.2" fill="#214832"/>
+    <circle cx="53" cy="37.7" r="3.2" fill="#CFD7CC"/>
+    <circle cx="44" cy="65.6" r="3.2" fill="#CFD7CC"/>
+    <circle cx="53" cy="65.6" r="3.2" fill="#214832"/>
+    <path d="M50.2 66L53 68.9L58.4 62.4" stroke="#214832" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
