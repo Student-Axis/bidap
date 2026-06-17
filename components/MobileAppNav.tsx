@@ -2,17 +2,18 @@
 
 import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { BarChart3, Camera, Home, Menu, Pencil, Plus, Users } from "lucide-react";
 
 type NavItem = {
   label: string;
   href: string;
-  mark: string;
+  icon: typeof Home;
 };
 
 const PRIMARY_ITEMS: NavItem[] = [
-  { label: "홈", href: "/", mark: "⌂" },
-  { label: "현황", href: "/progress", mark: "▦" },
-  { label: "방", href: "/rooms", mark: "□" },
+  { label: "홈", href: "/", icon: Home },
+  { label: "현황", href: "/progress", icon: BarChart3 },
+  { label: "방", href: "/rooms", icon: Users },
 ];
 
 function shouldHideNav(pathname: string) {
@@ -64,18 +65,24 @@ export default function MobileAppNav() {
             <button
               type="button"
               onClick={() => move("/create-ocr")}
-              className="min-h-14 rounded-xl border border-[#214832] bg-[#214832] px-4 text-left text-sm font-black text-white"
+              className="flex min-h-14 items-center gap-3 rounded-xl border border-[#214832] bg-[#214832] px-4 text-left text-sm font-black text-white"
             >
-              OCR 촬영 스캔
-              <span className="mt-1 block text-xs font-bold text-white/80">사진에서 정답 번호를 추출합니다.</span>
+              <Camera size={22} className="shrink-0" />
+              <span>
+                OCR 촬영 스캔
+                <span className="mt-1 block text-xs font-bold text-white/80">사진에서 정답 번호를 추출합니다.</span>
+              </span>
             </button>
             <button
               type="button"
               onClick={() => move("/create-manual")}
-              className="min-h-14 rounded-xl border border-[#214832] bg-white px-4 text-left text-sm font-black text-[#214832]"
+              className="flex min-h-14 items-center gap-3 rounded-xl border border-[#214832] bg-white px-4 text-left text-sm font-black text-[#214832]"
             >
-              수동 OMR 기입
-              <span className="mt-1 block text-xs font-bold text-[#667067]">문제집/모의고사/시험지를 직접 만듭니다.</span>
+              <Pencil size={22} className="shrink-0" />
+              <span>
+                수동 OMR 기입
+                <span className="mt-1 block text-xs font-bold text-[#667067]">문제집/모의고사/시험지를 직접 만듭니다.</span>
+              </span>
             </button>
           </div>
         </div>
@@ -100,7 +107,7 @@ export default function MobileAppNav() {
                 }`}
                 aria-current={active ? "page" : undefined}
               >
-                <span className="text-lg font-black leading-none">{item.mark}</span>
+                <item.icon size={21} strokeWidth={active ? 2.4 : 2} className="leading-none" />
                 <span className="mt-1 text-[11px] font-black leading-none">{item.label}</span>
               </button>
             );
@@ -114,13 +121,13 @@ export default function MobileAppNav() {
             aria-current={scanActive ? "page" : undefined}
           >
             <span
-              className={`flex h-12 w-12 items-center justify-center rounded-full border-2 text-2xl font-black leading-none shadow-lg ${
+              className={`flex h-12 w-12 items-center justify-center rounded-full border-2 leading-none shadow-lg transition ${
                 scanActive || scanMenuOpen
-                  ? "border-[#214832] bg-[#e9f8e5] text-[#214832]"
+                  ? "border-[#214832] bg-[#e9f8e5] text-[#214832] rotate-45"
                   : "border-[#b8d9b2] bg-[#f3fbef] text-[#214832]"
               }`}
             >
-              +
+              <Plus size={26} strokeWidth={2.6} />
             </span>
             <span className="mt-1 text-[11px] font-black leading-none">스캔</span>
           </button>
@@ -138,7 +145,7 @@ export default function MobileAppNav() {
                 }`}
                 aria-current={active ? "page" : undefined}
               >
-                <span className="text-lg font-black leading-none">{item.mark}</span>
+                <item.icon size={21} strokeWidth={active ? 2.4 : 2} className="leading-none" />
                 <span className="mt-1 text-[11px] font-black leading-none">{item.label}</span>
               </button>
             );
@@ -154,7 +161,7 @@ export default function MobileAppNav() {
             aria-current={isActive(pathname, "/menu") ? "page" : undefined}
             aria-label="메뉴 페이지로 이동"
           >
-            <span className="text-lg font-black leading-none">☰</span>
+            <Menu size={21} strokeWidth={isActive(pathname, "/menu") ? 2.4 : 2} className="leading-none" />
             <span className="mt-1 text-[11px] font-black leading-none">메뉴</span>
           </button>
         </div>
