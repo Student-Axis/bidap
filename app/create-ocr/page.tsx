@@ -13,6 +13,10 @@ type ExtractedAnswer = {
   kind: "choice" | "short";
   confidence: number;
   column: number;
+  unitName?: string;
+  unitIndex?: number;
+  unitRowSpan?: number;
+  isUnitStart?: boolean;
 };
 
 type ScanResult = {
@@ -123,6 +127,27 @@ function getAutoOcrTitle(result: ScanResult) {
   return result.pageLabel?.trim()
     ? `OCR 정답지 ${result.pageLabel.trim()}`
     : "OCR 빠답 정답지";
+}
+
+type DetectedUnit = { name: string; from: number; to: number; count: number };
+
+function summarizeDetectedUnits(answers: ExtractedAnswer[]): DetectedUnit[] {
+  const groups = new Map<string, { from: number; to: number; count: number }>();
+  for (const item of answers) {
+    const name = item.unitName?.trim();
+    if (!name) continue;
+    const current = groups.get(name);
+    if (current) {
+      current.from = Math.min(current.from, item.number);
+      current.to = Math.max(current.to, item.number);
+      current.count += 1;
+    } else {
+      groups.set(name, { from: item.number, to: item.number, count: 1 });
+    }
+  }
+  return Array.from(groups.entries())
+    .map(([name, value]) => ({ name, ...value }))
+    .sort((left, right) => left.from - right.from);
 }
 
 export default function CreateOcrPage() {
@@ -244,6 +269,8 @@ export default function CreateOcrPage() {
     setOcrPreviewUrl(file.type.startsWith("image/") ? URL.createObjectURL(file) : null);
     void runOcrProcessing(file);
   };
+
+  const detectedUnits = ocrResult ? summarizeDetectedUnits(ocrResult.answers) : [];
 
   if (loading) return <BidapLoading message="OCR 스캔 화면을 준비하는 중..." />;
 
@@ -409,6 +436,25 @@ export default function CreateOcrPage() {
                       </>
                     )}
                   </div>
+
+                  {detectedUnits.length > 0 && (
+                    <div className="mt-4 border-t border-[#dfe4dc] pt-3">
+                      <p className="text-xs font-semibold text-[#566158]">
+                        인식된 단원 {detectedUnits.length}개
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {detectedUnits.map((unit) => (
+                          <span
+                            key={unit.name}
+                            className="inline-flex items-center gap-1 border border-[#cfe0d3] bg-[#eef6e9] px-2 py-1 text-[11px] font-black text-[#214832]"
+                          >
+                            {unit.name}
+                            <span className="font-bold text-[#4d7a5e]">· {unit.from}-{unit.to}번 ({unit.count})</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="mt-4 border-t border-[#dfe4dc] pt-3">
                     <p className="text-xs font-semibold text-[#566158]">확인 문항 개수: {ocrResult.answers.length}개</p>

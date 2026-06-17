@@ -1018,50 +1018,47 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* 모바일/태블릿 액션 스트립 (기존 유지) */}
-            <div className="mb-3 grid gap-3 lg:hidden">
-              <div className="overflow-hidden border border-[#cfd7cc] bg-white p-2 shadow-xs sm:overflow-x-auto sm:p-3">
-              <div className="grid grid-cols-3 items-stretch gap-2 sm:flex sm:min-w-max">
+            {/* 모바일 환영 배너 (데스크톱 배너의 모바일판 — 일러스트 생략) */}
+            <section className="mb-3 overflow-hidden rounded-2xl border border-[#e6ece6] bg-gradient-to-br from-[#f1f6f1] to-[#eef4ee] px-4 py-4 lg:hidden">
+              <h2 className="text-lg font-extrabold tracking-[-0.4px] text-[#1f2a23]">안녕하세요!</h2>
+              <p className="mt-1 text-[13px] font-medium text-[#5d6a61]">오늘도 시험 대비를 효율적으로 시작해보세요.</p>
+              <div className="mt-3.5 flex gap-2">
                 <button
                   onClick={() => router.push("/create-ocr")}
-                  className="hidden min-h-14 w-[170px] shrink-0 border border-[#214832] bg-[#fdfefe] px-3 py-3 text-left transition hover:bg-[#f2faf3] cursor-pointer sm:block"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2d6a46] px-3 py-2.5 text-sm font-bold text-white transition hover:bg-[#25613f] cursor-pointer"
                 >
-                  <span className="text-xs font-black text-[#214832]">OCR 촬영 스캔</span>
-                  <p className="mt-1 truncate text-[11px] font-semibold text-[#526058]">사진에서 정답 번호 추출</p>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+                  OCR 스캔
                 </button>
-
                 <button
                   onClick={() => router.push("/create-manual")}
-                  className="hidden min-h-14 w-[170px] shrink-0 border border-[#cfd7cc] bg-white px-3 py-3 text-left transition hover:bg-[#fcfcfa] cursor-pointer sm:block"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border-[1.5px] border-[#c4d2c8] bg-white px-3 py-2.5 text-sm font-bold text-[#2d6a46] transition hover:border-[#2d6a46] hover:bg-[#f3f8f4] cursor-pointer"
                 >
-                  <span className="text-xs font-black text-[#101612]">수동 OMR 기입</span>
-                  <p className="mt-1 truncate text-[11px] font-semibold text-[#566158]">문제집/모의고사/시험지 생성</p>
-                </button>
-                <button
-                  onClick={() => router.push("/shared")}
-                  className="min-h-14 min-w-0 border border-[#cfd7cc] bg-white px-2 py-2 text-left transition hover:bg-[#fcfcfa] cursor-pointer sm:w-[170px] sm:shrink-0 sm:px-3 sm:py-3"
-                >
-                  <span className="block truncate text-[11px] font-black text-[#101612] sm:text-xs">공유 답지 찾기</span>
-                  <p className="mt-1 truncate text-[11px] font-semibold text-[#566158]">이름 검색 · 링크 · QR</p>
-                </button>
-                <button
-                  onClick={() => router.push("/progress")}
-                  className="min-h-14 min-w-0 border border-[#cfd7cc] bg-white px-2 py-2 text-left transition hover:bg-[#fcfcfa] cursor-pointer sm:w-[170px] sm:shrink-0 sm:px-3 sm:py-3"
-                >
-                  <span className="block truncate text-[11px] font-black text-[#101612] sm:text-xs">문제집별 현황</span>
-                  <p className="mt-1 truncate text-[11px] font-semibold text-[#566158]">진행 · 오답 · 완료 확인</p>
-                </button>
-                <button
-                  onClick={() => router.push("/rooms")}
-                  className="min-h-14 min-w-0 border border-[#cfd7cc] bg-white px-2 py-2 text-left transition hover:bg-[#fcfcfa] cursor-pointer sm:w-[170px] sm:shrink-0 sm:px-3 sm:py-3"
-                >
-                  <span className="block truncate text-[11px] font-black text-[#214832] sm:text-xs">스터디 방</span>
-                  <p className="mt-1 truncate text-[11px] font-semibold text-[#526058]">친구 진행률 · 공통 문제</p>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
+                  정답지 만들기
                 </button>
               </div>
-            </div>
+            </section>
 
-          </div>
+            {/* 모바일/태블릿 바로가기 (데스크톱 칩 톤 통일) */}
+            <div className="mb-3 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap lg:hidden">
+              {[
+                { title: "OCR 스캔", href: "/create-ocr", tabletOnly: true, icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg> },
+                { title: "수동 기입", href: "/create-manual", tabletOnly: true, icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path></svg> },
+                { title: "공유 답지", href: "/shared", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path></svg> },
+                { title: "문제집 현황", href: "/progress", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><rect x="7" y="11" width="3" height="6"></rect><rect x="13" y="7" width="3" height="10"></rect></svg> },
+                { title: "스터디 방", href: "/rooms", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11"></path></svg> },
+              ].map((chip) => (
+                <button
+                  key={chip.href}
+                  onClick={() => router.push(chip.href)}
+                  className={`${chip.tabletOnly ? "hidden sm:inline-flex" : "inline-flex"} min-h-[64px] flex-col items-center justify-center gap-1.5 rounded-xl border border-[#e3e8e3] bg-white px-2 py-3 text-center transition hover:border-[#c4d2c8] hover:bg-[#f3f8f4] hover:text-[#2d6a46] cursor-pointer sm:min-h-0 sm:flex-row sm:gap-2 sm:rounded-full sm:px-4 sm:py-2.5`}
+                >
+                  <span className="text-[#2d6a46]">{chip.icon}</span>
+                  <span className="text-xs font-bold text-[#36443b] sm:text-sm">{chip.title}</span>
+                </button>
+              ))}
+            </div>
 
           <div className="min-w-0 border border-[#cfd7cc] bg-white p-2.5 shadow-xs sm:p-4 lg:order-2 lg:rounded-[18px] lg:border-[#e9ece9] lg:p-6 lg:shadow-none">
             <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-3 lg:flex-row lg:items-end lg:justify-between">

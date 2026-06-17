@@ -491,7 +491,7 @@ export default function OmrLayout({
                     const isActive = activeIndex === itemGlobalIndex;
                     const questionLocked = isQuestionLocked(item.number);
                     const disabledChoiceSet = getDisabledChoiceSet(item.number);
-                    const showUnitLabel = mode === "create" && unitMode && item.isUnitStart && item.unitName;
+                    const showUnitLabel = Boolean(item.isUnitStart && item.unitName) && (mode === "grading" || unitMode);
 
                     return (
                       <div key={item.number}>
@@ -712,7 +712,7 @@ export default function OmrLayout({
             {/* 문항 헤더 */}
             <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                {mode === "create" && unitMode && answersList[activeIndex].unitName && (
+                {answersList[activeIndex].unitName && (mode === "grading" || unitMode) && (
                   <p className="truncate text-[11px] font-black text-[#214832]">{answersList[activeIndex].unitName}</p>
                 )}
                 <span className={`text-base font-black ${palette.solidText}`}>{answersList[activeIndex].number}번 문항</span>
