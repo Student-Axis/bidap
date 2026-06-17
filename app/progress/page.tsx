@@ -160,137 +160,185 @@ export default function ProgressPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
-      <header className="border-b border-[#d9ded4] bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-5">
-          <div className="min-w-0">
-            <h1 className="text-lg font-black">문제집별 현황</h1>
-            <p className="mt-0.5 truncate text-xs font-semibold text-[#667067]">
+    <main className="min-h-screen bg-[#f6f7f6] text-[#1f2a23]">
+      <header className="sticky top-0 z-20 border-b border-[#e9ece9] bg-white">
+        <div className="mx-auto flex h-[64px] max-w-[1400px] items-center justify-between gap-3 px-4 sm:h-[70px] sm:px-8">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <h1 className="text-lg font-extrabold tracking-[-0.5px] text-[#1f2a23] sm:text-[23px]">문제집별 현황</h1>
+            <span className="truncate text-xs font-medium text-[#8a948b] sm:text-[13.5px]">
               {user?.email || (user?.isAnonymous ? "익명 사용자" : "내 계정")} · {filteredSheets.length}/{sheets.length}개
-            </p>
+            </span>
           </div>
           <button
             type="button"
             onClick={() => router.push("/")}
-            className="h-11 shrink-0 border border-[#cfd7cc] bg-white px-3 text-xs font-black text-[#566158] hover:bg-[#f1f4ef]"
+            className="inline-flex shrink-0 items-center gap-2 rounded-full border-[1.5px] border-[#cfd8d0] bg-transparent px-3 py-2.5 text-xs font-semibold text-[#36443b] transition-colors hover:border-[#2d6a46] hover:bg-[#eef3ef] sm:px-5 sm:text-sm"
           >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z" /></svg>
             대시보드
           </button>
         </div>
       </header>
 
-      <section className="mx-auto grid max-w-7xl gap-3 px-3 py-3 sm:px-5 sm:py-4">
-        <div className="grid grid-cols-5 border border-[#cfd7cc] bg-white">
+      <section className="mx-auto max-w-[1400px] px-4 pb-10 pt-5 sm:px-8 sm:pt-7">
+        {/* Stat tabs */}
+        <div className="mb-5 grid grid-cols-5 gap-2 sm:mb-[26px] sm:gap-3.5">
           {[
             ["all", "전체", counts.all],
             ["active", "진행", counts.active],
             ["wrong", "오답", counts.wrong],
             ["new", "대기", counts.new],
             ["done", "완료", counts.done],
-          ].map(([key, label, count]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setStatusFilter(key as StatusFilter)}
-              className={`min-h-16 border-r border-[#dfe4dc] px-2 text-center last:border-r-0 ${
-                statusFilter === key ? "bg-[#214832] text-white" : "bg-white text-[#17201b] hover:bg-[#fbfcfa]"
-              }`}
+          ].map(([key, label, count]) => {
+            const active = statusFilter === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setStatusFilter(key as StatusFilter)}
+                className={`flex flex-col items-center gap-1.5 rounded-2xl border-[1.5px] px-2 py-4 text-center transition-all sm:gap-2 sm:px-4 sm:py-[22px] ${
+                  active
+                    ? "border-[#214832] bg-[#214832]"
+                    : "border-[#e6ebe6] bg-white hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(45,106,70,0.10)]"
+                }`}
+              >
+                <span
+                  className={`text-2xl font-extrabold leading-none tracking-[-1px] sm:text-[32px] ${
+                    active ? "text-white" : "text-[#1f2a23]"
+                  }`}
+                >
+                  {count}
+                </span>
+                <span className={`text-xs font-bold sm:text-sm ${active ? "text-[#cfe0d3]" : "text-[#5a675d]"}`}>
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Search + filter */}
+        <div className="mb-5 flex flex-col gap-3 sm:mb-[22px] sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5">
+          <div className="relative min-w-0 flex-1 sm:min-w-[280px]">
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="#a7afa8"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="pointer-events-none absolute left-[18px] top-1/2 -translate-y-1/2"
             >
-              <span className="block text-xl font-black">{count}</span>
-              <span className="mt-0.5 block text-[11px] font-black">{label}</span>
-            </button>
-          ))}
+              <circle cx="11" cy="11" r="7" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="정답지 검색: 제목, 과목, 유형"
+              className="w-full rounded-[14px] border-[1.5px] border-[#dde2dd] bg-white py-3.5 pl-[46px] pr-5 text-base font-medium text-[#1f2a23] outline-hidden placeholder:text-[#aab2ab] focus:border-[#2d6a46] sm:py-4 sm:text-[15.5px]"
+            />
+          </div>
+          <div className="relative">
+            <select
+              value={purposeFilter}
+              onChange={(event) => setPurposeFilter(event.target.value as PurposeFilter)}
+              className="w-full cursor-pointer appearance-none rounded-[14px] border-[1.5px] border-[#dde2dd] bg-white py-3.5 pl-5 pr-[46px] text-base font-semibold text-[#36443b] outline-hidden focus:border-[#2d6a46] sm:min-w-[200px] sm:py-4 sm:text-[15.5px]"
+              aria-label="유형 필터"
+            >
+              <option value="all">유형 전체</option>
+              <option value="workbook">문제집</option>
+              <option value="mock">모의고사</option>
+              <option value="exam">시험지</option>
+            </select>
+            <span className="pointer-events-none absolute right-[18px] top-1/2 -translate-y-1/2 text-[11px] text-[#6b776e]">
+              ▾
+            </span>
+          </div>
         </div>
 
-        <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_160px]">
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="정답지 검색: 제목, 과목, 유형"
-            className="h-12 w-full border border-[#cfd7cc] bg-white px-3 text-base font-bold outline-hidden placeholder:text-sm focus:border-[#214832]"
-          />
-          <select
-            value={purposeFilter}
-            onChange={(event) => setPurposeFilter(event.target.value as PurposeFilter)}
-            className="h-12 border border-[#cfd7cc] bg-white px-3 text-sm font-black outline-hidden focus:border-[#214832]"
-            aria-label="유형 필터"
-          >
-            <option value="all">유형 전체</option>
-            <option value="workbook">문제집</option>
-            <option value="mock">모의고사</option>
-            <option value="exam">시험지</option>
-          </select>
-        </div>
-
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {filteredSheets.length === 0 ? (
-            <p className="col-span-full border border-dashed border-[#cfd7cc] bg-white p-8 text-center text-xs font-bold text-[#667067]">
-              조건에 맞는 현황이 없습니다.
-            </p>
-          ) : (
-            filteredSheets.map((sheet) => {
+        {/* List / empty state */}
+        {filteredSheets.length === 0 ? (
+          <div className="flex min-h-[320px] flex-col items-center justify-center gap-[18px] rounded-[18px] border-[1.5px] border-dashed border-[#d3dad3] bg-white p-10">
+            <div className="flex h-[76px] w-[76px] items-center justify-center rounded-full bg-[#f0f4f0]">
+              <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#b3bdb4" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 3v18h18" />
+                <rect x="7" y="11" width="3" height="6" />
+                <rect x="13" y="7" width="3" height="10" />
+              </svg>
+            </div>
+            <div className="text-center">
+              <p className="mb-1.5 text-[17px] font-bold text-[#4f5b53]">조건에 맞는 현황이 없습니다.</p>
+              <p className="text-sm font-medium text-[#9aa39c]">정답지를 만들거나 OCR 스캔으로 추가하면 여기에 표시됩니다.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+            {filteredSheets.map((sheet) => {
               const status = getStatus(sheet);
               const isExpanded = sheet.id !== undefined && expandedSheetIds.includes(sheet.id);
               return (
                 <article
                   key={sheet.id ?? sheet.title}
-                  className="border border-[#cfd7cc] bg-white p-3 text-left shadow-xs sm:p-4"
+                  className="rounded-2xl border-[1.5px] border-[#e6ebe6] bg-white p-4 text-left transition-shadow hover:shadow-[0_6px_18px_rgba(45,106,70,0.08)]"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <h2 className="truncate text-base font-black text-[#101612] sm:text-sm">{sheet.title}</h2>
-                        <span className="border border-[#dfe4dc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
+                        <h2 className="truncate text-base font-extrabold text-[#1f2a23]">{sheet.title}</h2>
+                        <span className="rounded-full border border-[#e6ebe6] bg-[#f6f7f6] px-2 py-0.5 text-[10px] font-bold text-[#5a675d]">
                           {getPurposeLabel(sheet.purpose)}
                         </span>
                       </div>
-                      <p className="mt-1 truncate text-xs font-semibold text-[#667067]">상세 현황은 자세히에서 확인</p>
+                      <p className="mt-1 truncate text-xs font-medium text-[#8a948b]">상세 현황은 자세히에서 확인</p>
                     </div>
-                    <span className="shrink-0 border border-[#214832] bg-[#eef6e9] px-2 py-1 text-[11px] font-black text-[#214832]">
+                    <span className="shrink-0 rounded-full border-[1.5px] border-[#214832] bg-[#eef6e9] px-2.5 py-1 text-[11px] font-bold text-[#214832]">
                       {status.label}
                     </span>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-2">
+                  <div className="mt-3.5 grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => toggleSheetDetail(sheet.id)}
-                      className="h-11 border border-[#214832] bg-white px-3 text-xs font-black text-[#214832] hover:bg-[#eef6e9]"
+                      className="h-11 rounded-xl border-[1.5px] border-[#cfd8d0] bg-white px-3 text-xs font-bold text-[#36443b] transition-colors hover:border-[#2d6a46] hover:bg-[#eef3ef]"
                     >
                       {isExpanded ? "접기" : "자세히"}
                     </button>
                     <button
                       type="button"
                       onClick={() => sheet.id && router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
-                      className="h-11 border border-[#214832] bg-[#214832] px-3 text-xs font-black text-white"
+                      className="h-11 rounded-xl border-[1.5px] border-[#214832] bg-[#214832] px-3 text-xs font-bold text-white transition-colors hover:bg-[#1a3a28]"
                     >
                       열기
                     </button>
                   </div>
 
                   {isExpanded && (
-                    <div className="mt-3 border-t border-[#edf0ec] pt-3">
-                      <p className="truncate text-xs font-semibold text-[#667067]">
+                    <div className="mt-3.5 border-t border-[#eef1ee] pt-3.5">
+                      <p className="truncate text-xs font-medium text-[#8a948b]">
                         {sheet.pageLabel || "과목 미입력"} · {status.answered}/{status.total}문항 · 정답 {status.correct} · 오답 {status.wrong}
                       </p>
                       <div className="mt-3 grid grid-cols-[minmax(0,1fr)_90px] items-center gap-2">
-                        <div className="flex h-2 overflow-hidden bg-[#e5e9e2]">
+                        <div className="flex h-2 overflow-hidden rounded-full bg-[#e5e9e2]">
                           <div className="h-full bg-[#214832]" style={{ width: `${status.correctBarRate}%` }} />
                           <div className="h-full bg-[#c24132]" style={{ width: `${status.wrongBarRate}%` }} />
                         </div>
                         <div className="text-right leading-none">
-                          <p className="text-[11px] font-black text-[#214832]">정답률 {status.correctRate}%</p>
-                          <p className="mt-1 text-[11px] font-black text-[#c24132]">오답률 {status.wrongRate}%</p>
+                          <p className="text-[11px] font-bold text-[#214832]">정답률 {status.correctRate}%</p>
+                          <p className="mt-1 text-[11px] font-bold text-[#c24132]">오답률 {status.wrongRate}%</p>
                         </div>
                       </div>
                     </div>
                   )}
                 </article>
               );
-            })
-          )}
-        </div>
+            })}
+          </div>
+        )}
       </section>
     </main>
   );
