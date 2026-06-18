@@ -449,7 +449,6 @@ export default function RoomExamPage() {
   const remaining = duration > 0 ? Math.max(0, duration - elapsed) : elapsed;
   const finished = Boolean(me?.finishedAt) || detail?.session.status === "finished";
   const answersLocked = finished && !reviewEditing;
-  const canViewParticipantProgress = detail?.session.myRole === "owner" || detail?.session.myRole === "admin";
   const correctQuestionNumbers = useMemo(
     () =>
       finished
@@ -783,7 +782,7 @@ export default function RoomExamPage() {
                         </div>
                         <p className="mt-1 text-[11px] font-bold text-[#667067]">
                           {participant.nickname && participant.email ? `${participant.email} · ` : ""}{participant.finishedAt ? "종료" : "응시 중"}
-                          {canViewParticipantProgress ? ` · ${participant.answeredCount}/${participant.totalCount} · ${participant.progressPercent}%` : ""}
+                          {` · ${participant.answeredCount}/${participant.totalCount} · ${participant.progressPercent}%`}
                         </p>
                       </div>
                       {participant.score ? (
@@ -796,11 +795,9 @@ export default function RoomExamPage() {
                         </span>
                       )}
                     </div>
-                    {canViewParticipantProgress && (
-                      <div className="mt-2 h-2 bg-[#e5e9e2]">
-                        <div className="h-full bg-[#214832]" style={{ width: `${participant.progressPercent}%` }} />
-                      </div>
-                    )}
+                    <div className="mt-2 h-2 bg-[#e5e9e2]">
+                      <div className="h-full bg-[#214832]" style={{ width: `${participant.progressPercent}%` }} />
+                    </div>
                   </div>
                 ))}
               </div>

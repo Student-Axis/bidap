@@ -28,6 +28,10 @@ type ExtractedAnswer = {
   kind: "choice" | "short";
   confidence: number;
   column: number;
+  unitName?: string;
+  unitIndex?: number;
+  unitRowSpan?: number;
+  isUnitStart?: boolean;
 };
 
 type SheetPurpose = "workbook" | "mock" | "exam";
@@ -390,6 +394,12 @@ export default function DashboardPage() {
         persistSheetCache(user.uid, next);
         return next;
       });
+      setSheetGroups((prev) =>
+        prev.map((group) => ({
+          ...group,
+          sheets: (group.sheets ?? []).filter((sheet) => sheet.id !== sheetId),
+        })),
+      );
       void loadUserSheets(user.uid);
       void loadUserGroups(user.uid);
     } catch (e) {
@@ -592,16 +602,53 @@ export default function DashboardPage() {
     const correctBarRate = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
     const wrongBarRate = totalCount > 0 ? Math.round((wrongCount / totalCount) * 100) : 0;
     const accuracyRate = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+    const unitProgress = (() => {
+      const units = new Map<string, { name: string; total: number; answered: number; correct: number; wrong: number }>();
+
+      sheet.answers.forEach((item) => {
+        const cleanName = item.unitName?.trim();
+        if (!cleanName) return;
+        const key = `${item.unitIndex ?? units.size}:${cleanName}`;
+        const current = units.get(key) ?? {
+          name: cleanName,
+          total: 0,
+          answered: 0,
+          correct: 0,
+          wrong: 0,
+        };
+        const userAnswer = String(sheet.userAnswers?.[item.number] ?? sheet.userAnswers?.[String(item.number)] ?? "").trim();
+        const isAnswered = userAnswer !== "";
+        const isCorrect = isAnswered && userAnswer === item.answer.trim();
+
+        current.total += 1;
+        if (isAnswered) {
+          current.answered += 1;
+        }
+        if (isCorrect) {
+          current.correct += 1;
+        } else if (isAnswered) {
+          current.wrong += 1;
+        }
+        units.set(key, current);
+      });
+
+      return Array.from(units.values());
+    })();
 
     return (
       <div
         key={sheet.id}
         onClick={() => router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
-        className="group cursor-pointer border-b border-[#edf0ec] px-2.5 py-3 transition last:border-b-0 hover:bg-[#fbfcfa] sm:px-3 sm:py-3.5"
+        className="group relative cursor-pointer border-b border-[#edf0ec] px-2.5 py-3 transition last:border-b-0 hover:bg-[#fbfcfa] sm:px-3 sm:py-3.5"
       >
+        {sheet.isShared && !sheet.importedFromShare && (
+          <div className="absolute right-2 top-2 z-10 rounded-full border border-[#214832] bg-[#eef6e9] px-2.5 py-1 text-[10px] font-black text-[#214832] shadow-sm sm:right-3">
+            공유중
+          </div>
+        )}
         <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
           <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <div className={`flex min-w-0 flex-wrap items-center gap-1.5 ${sheet.isShared && !sheet.importedFromShare ? "pr-16" : ""}`}>
               <p className="min-w-0 truncate text-sm font-black text-[#101612] group-hover:text-[#214832]">
                 {sheet.title}
               </p>
@@ -687,6 +734,41 @@ export default function DashboardPage() {
             <p className="mt-1 text-[11px] font-black text-[#c24132]">오답 {wrongCount}</p>
           </div>
         </div>
+
+        {unitProgress.length > 0 && (
+          <div className="mt-3 grid gap-2 border-t border-[#edf0ec] pt-3">
+            {unitProgress.map((unit, index) => {
+              const unitCorrectRate = unit.total > 0 ? Math.round((unit.correct / unit.total) * 100) : 0;
+              const unitWrongRate = unit.total > 0 ? Math.round((unit.wrong / unit.total) * 100) : 0;
+              const unitAccuracyRate = unit.answered > 0 ? Math.round((unit.correct / unit.answered) * 100) : 0;
+
+              return (
+                <div
+                  key={`${sheet.id ?? sheet.title}-${unit.name}-${index}`}
+                  className="grid grid-cols-[minmax(0,1fr)_64px] items-center gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="shrink-0 text-[11px] font-black text-[#214832]">{index + 1}.</span>
+                      <span className="truncate text-[11px] font-black text-[#17201b]">{unit.name}</span>
+                      <span className="shrink-0 text-[10px] font-bold text-[#667067]">
+                        {unit.answered}/{unit.total}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex h-2 overflow-hidden rounded-full bg-[#e5e9e2]">
+                      <div className="h-full bg-[#214832]" style={{ width: `${unitCorrectRate}%` }} />
+                      <div className="h-full bg-[#c24132]" style={{ width: `${unitWrongRate}%` }} />
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[12px] font-black text-[#214832]">{unitAccuracyRate}%</p>
+                    {unit.wrong > 0 && <p className="text-[10px] font-black text-[#c24132]">오답 {unit.wrong}</p>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     );
   };

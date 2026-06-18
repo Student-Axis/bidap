@@ -17,7 +17,7 @@ type ExtractedAnswer = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
-type ExamPointMode = "one" | "two" | "three" | "custom";
+type ExamPointMode = "one" | "two" | "three" | "hundred" | "custom";
 
 type ScanResult = {
   id?: number;
@@ -44,10 +44,11 @@ const EXAM_POINT_MODE_LABELS: Record<ExamPointMode, string> = {
   one: "전체 1점",
   two: "전체 2점",
   three: "전체 3점",
+  hundred: "100점으로 맞추기",
   custom: "문항별 직접 입력",
 };
 
-function getPointByMode(mode: Exclude<ExamPointMode, "custom">) {
+function getPointByMode(mode: Exclude<ExamPointMode, "hundred" | "custom">) {
   return {
     one: 1,
     two: 2,
@@ -64,6 +65,20 @@ function syncExamScorePoints(
   mode: ExamPointMode,
   previous: Record<number, number> = {},
 ) {
+  if (mode === "hundred") {
+    if (answers.length === 0) return {};
+    const basePoint = Math.floor(100 / answers.length);
+    let remainder = 100 - basePoint * answers.length;
+
+    return Object.fromEntries(
+      answers.map((item) => {
+        const extra = remainder > 0 ? 1 : 0;
+        remainder -= extra;
+        return [item.number, basePoint + extra];
+      }),
+    );
+  }
+
   if (mode !== "custom") {
     return buildUniformScorePoints(answers, getPointByMode(mode));
   }
@@ -81,6 +96,7 @@ function inferExamPointMode(
   if (values.length > 0 && values.every((point) => point === 1)) return "one";
   if (values.length > 0 && values.every((point) => point === 2)) return "two";
   if (values.length > 0 && values.every((point) => point === 3)) return "three";
+  if (answers.length > 0 && values.reduce((sum, point) => sum + Number(point ?? 0), 0) === 100) return "hundred";
   return "custom";
 }
 

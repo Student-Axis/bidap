@@ -201,6 +201,7 @@ export default function GradingPage() {
   const [omrRetrySnapshot, setOmrRetrySnapshot] = useState<OmrRetrySnapshot>(createEmptyOmrRetrySnapshot);
   const [omrFocusSignal, setOmrFocusSignal] = useState(0);
   const [clearingAttemptQuestion, setClearingAttemptQuestion] = useState<number | null>(null);
+  const [clearingAllData, setClearingAllData] = useState(false);
   const autoGradeTimerRef = useRef<number | null>(null);
 
   // OMR 기재용 메타 정보
@@ -731,6 +732,38 @@ export default function GradingPage() {
     await handleClearAttemptStack(currentWorkbookItem.number);
   };
 
+  const handleClearAllSelectionData = async () => {
+    if (!user || !activeSheet?.id || clearingAllData) return;
+    if (!confirm("이 정답지의 입력 답안과 오답 기록을 모두 지울까요?")) return;
+
+    const emptyAnswers = Object.fromEntries(answersList.map((item) => [item.number, ""]));
+    setClearingAllData(true);
+    try {
+      clearAutoGradeTimer();
+      await Promise.all([
+        saveUserProgress(user.uid, activeSheet.id, emptyAnswers, false, scorePoints),
+        clearAnswerAttemptHistory({
+          userId: user.uid,
+          sheetId: activeSheet.id,
+        }),
+      ]);
+
+      setUserAnswers(emptyAnswers);
+      setGradedAnswers({});
+      setIsGraded(false);
+      setWorkbookSubmitted({});
+      setAttemptHistory([]);
+      setOmrRetrySnapshot(createEmptyOmrRetrySnapshot());
+      moveToWorkbookIndex(0);
+      moveToOmrMobileIndex(0);
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "선택 데이터를 지우지 못했습니다.");
+    } finally {
+      setClearingAllData(false);
+    }
+  };
+
   const moveWorkbook = (direction: -1 | 1) => {
     moveToWorkbookIndex((prev) => prev + direction);
   };
@@ -787,6 +820,15 @@ export default function GradingPage() {
               {omrActionLabel}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => void handleClearAllSelectionData()}
+            disabled={clearingAllData}
+            className="h-11 border border-[#a8201a] bg-white px-3 text-xs font-bold text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-45 sm:h-auto sm:px-4 sm:py-2"
+          >
+            {clearingAllData ? "지우는 중" : "선택 지우기"}
+          </button>
 
           <button
             onClick={() => router.push("/")}

@@ -1094,7 +1094,9 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
   const sql = getDb();
 
   const ownedSheet = await sql`
-    SELECT id
+    SELECT
+      id,
+      COALESCE(imported_from_share, false) as "importedFromShare"
     FROM answer_sheets
     WHERE id = ${sheetId} AND user_id = ${userId}
     LIMIT 1
@@ -1104,8 +1106,42 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
     throw new Error("삭제할 정답지를 찾지 못했거나 삭제 권한이 없습니다.");
   }
 
+  const roomRows = await sql`
+    SELECT DISTINCT room_id as "roomId"
+    FROM room_sheets
+    WHERE sheet_id = ${sheetId}
+  `;
+
+  await sql`
+    DELETE FROM answer_sheet_group_items
+    WHERE sheet_id = ${sheetId}
+  `;
+
+  await sql`
+    DELETE FROM room_sheets
+    WHERE sheet_id = ${sheetId}
+  `;
+
   await sql`
     DELETE FROM user_progress
+    WHERE sheet_id = ${sheetId}
+      AND (
+        user_id = ${userId}
+        OR ${Boolean(!ownedSheet[0].importedFromShare)}
+      )
+  `;
+
+  await sql`
+    DELETE FROM answer_attempts
+    WHERE sheet_id = ${sheetId}
+      AND (
+        user_id = ${userId}
+        OR ${Boolean(!ownedSheet[0].importedFromShare)}
+      )
+  `;
+
+  await sql`
+    DELETE FROM shared_sheet_reports
     WHERE sheet_id = ${sheetId}
   `;
 
@@ -1117,6 +1153,10 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
 
   if (result.length === 0) {
     throw new Error("삭제할 정답지를 찾지 못했거나 삭제 권한이 없습니다.");
+  }
+
+  for (const room of roomRows) {
+    await refreshRoomListCache(sql, Number(room.roomId));
   }
 
   return { success: true };
@@ -2562,8 +2602,7 @@ export async function getRoomDetail(roomId: number, userId: string) {
 
   const members = memberRows.map((member) => {
     const answered = progressByUser.get(String(member.userId)) ?? 0;
-    const visibleAnswered = canViewAccuracy ? answered : 0;
-    const progressPercent = totalQuestions > 0 ? Math.round((visibleAnswered / totalQuestions) * 100) : 0;
+    const progressPercent = totalQuestions > 0 ? Math.round((answered / totalQuestions) * 100) : 0;
     const accuracy = accuracyByUser.get(String(member.userId));
     const accuracyPercent =
       canViewAccuracy && accuracy && accuracy.answeredCount > 0
@@ -2571,8 +2610,8 @@ export async function getRoomDetail(roomId: number, userId: string) {
         : null;
     return {
       ...member,
-      answeredCount: visibleAnswered,
-      totalCount: canViewAccuracy ? totalQuestions : 0,
+      answeredCount: answered,
+      totalCount: totalQuestions,
       progressPercent,
       ...(canViewAccuracy
         ? {
@@ -2594,7 +2633,6 @@ export async function getRoomDetail(roomId: number, userId: string) {
         answerCount,
         memberProgress: memberRows.map((member) => {
           const answered = Math.min(answerCount, progressBySheetUser.get(`${sheet.id}:${member.userId}`) ?? 0);
-          const visibleAnswered = canViewAccuracy ? answered : 0;
           const accuracy = accuracyBySheetUser.get(`${sheet.id}:${member.userId}`);
           return {
             userId: member.userId,
@@ -2602,9 +2640,9 @@ export async function getRoomDetail(roomId: number, userId: string) {
             email: member.email,
             role: member.role,
             isOnline: member.isOnline,
-            answeredCount: visibleAnswered,
-            totalCount: canViewAccuracy ? answerCount : 0,
-            progressPercent: answerCount > 0 ? Math.round((visibleAnswered / answerCount) * 100) : 0,
+            answeredCount: answered,
+            totalCount: answerCount,
+            progressPercent: answerCount > 0 ? Math.round((answered / answerCount) * 100) : 0,
             ...(canViewAccuracy
               ? {
                   correctCount: accuracy?.correctCount ?? 0,
@@ -2814,15 +2852,11 @@ export async function getRoomExamSession(sessionId: number, userId: string, touc
 
   const answers = Array.isArray(session.answers) ? session.answers as StoredAnswer[] : [];
   const myParticipant = participantRows.find((participant) => participant.userId === userId);
-  const canViewParticipantProgress = myRole === "owner" || myRole === "admin";
   const participants = participantRows.map((participant) => {
     const userAnswers = (participant.userAnswers ?? {}) as Record<string, string>;
     const scorePoints = (participant.scorePoints ?? session.defaultScorePoints ?? null) as Record<string | number, number> | null;
     const score = calculateSheetScore(answers, userAnswers, scorePoints);
     const mayShowScore = participant.userId === userId || Boolean(participant.revealScore);
-    const mayShowProgress = canViewParticipantProgress || participant.userId === userId;
-    const visibleAnsweredCount = mayShowProgress ? score.answeredCount : 0;
-    const visibleTotalCount = mayShowProgress ? score.totalCount : 0;
 
     return {
       userId: participant.userId,
@@ -2834,9 +2868,9 @@ export async function getRoomExamSession(sessionId: number, userId: string, touc
       lastSeenAt: participant.lastSeenAt,
       finishedAt: participant.finishedAt,
       isOnline: participant.isOnline,
-      answeredCount: visibleAnsweredCount,
-      totalCount: visibleTotalCount,
-      progressPercent: visibleTotalCount > 0 ? Math.round((visibleAnsweredCount / visibleTotalCount) * 100) : 0,
+      answeredCount: score.answeredCount,
+      totalCount: score.totalCount,
+      progressPercent: score.totalCount > 0 ? Math.round((score.answeredCount / score.totalCount) * 100) : 0,
       score: mayShowScore && participant.finishedAt ? score : null,
     };
   });
