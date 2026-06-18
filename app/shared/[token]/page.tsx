@@ -14,6 +14,8 @@ type SharedSheet = {
   purpose?: "workbook" | "mock" | "exam";
   shareToken: string;
   ownerEmail?: string | null;
+  sharedViewCount?: number;
+  sharedSolveCount?: number;
 };
 
 function getPurposeLabel(purpose?: string) {
@@ -48,7 +50,7 @@ export default function SharedSheetDetailPage() {
     const load = async () => {
       setLoading(true);
       try {
-        const data = await getSharedSheetByToken(token);
+        const data = await getSharedSheetByToken(token, user?.uid ?? null);
         setSheet(data as SharedSheet | null);
       } catch (error) {
         console.error(error);
@@ -57,7 +59,7 @@ export default function SharedSheetDetailPage() {
       }
     };
     void load();
-  }, [token]);
+  }, [token, user?.uid]);
 
   const handleClone = async () => {
     if (!user) {
@@ -121,6 +123,9 @@ export default function SharedSheetDetailPage() {
               <h1 className="mt-1 text-xl font-black leading-tight">{sheet.title}</h1>
               <p className="mt-1 text-xs font-semibold text-[#667067]">
                 {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항 · 등록자 {sheet.ownerEmail || "익명"}
+              </p>
+              <p className="mt-2 text-xs font-black text-[#214832]">
+                조회 {sheet.sharedViewCount ?? 0} · 풀이 {sheet.sharedSolveCount ?? 0}
               </p>
             </div>
             <button

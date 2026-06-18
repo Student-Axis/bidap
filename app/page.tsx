@@ -60,6 +60,8 @@ type ScanResult = {
   shareToken?: string | null;
   shareBlocked?: boolean;
   importedFromShare?: boolean;
+  sharedViewCount?: number;
+  sharedSolveCount?: number;
 };
 
 type AnswerSheetGroup = {
@@ -664,6 +666,11 @@ export default function DashboardPage() {
             <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
               {sheet.pageLabel || "과목 미입력"} · {answeredCount}/{totalCount}문항
             </p>
+            {sheet.isShared && !sheet.importedFromShare && (
+              <p className="mt-1 text-[10px] font-black text-[#214832]">
+                조회 {sheet.sharedViewCount ?? 0} · 풀이 {sheet.sharedSolveCount ?? 0}
+              </p>
+            )}
           </div>
 
           <div className="flex min-w-0 shrink-0 items-start justify-end gap-1.5">

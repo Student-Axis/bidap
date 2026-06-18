@@ -15,6 +15,8 @@ type SharedSheet = {
   shareToken: string;
   ownerEmail?: string | null;
   reportCount?: number;
+  sharedViewCount?: number;
+  sharedSolveCount?: number;
 };
 
 type SharedGroup = {
@@ -173,6 +175,9 @@ export default function SharedSheetsPage() {
                       <h2 className="line-clamp-2 text-base font-black text-[#101612] sm:text-sm">{sheet.title}</h2>
                       <p className="mt-1 text-xs font-semibold leading-5 text-[#667067]">
                         {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
+                      </p>
+                      <p className="mt-1 text-[11px] font-black text-[#214832]">
+                        조회 {sheet.sharedViewCount ?? 0} · 풀이 {sheet.sharedSolveCount ?? 0}
                       </p>
                     </div>
                     <span className="shrink-0 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1 text-[10px] font-black text-[#566158]">

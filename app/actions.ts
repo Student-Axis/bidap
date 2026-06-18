@@ -325,6 +325,9 @@ async function setupTables() {
       share_token VARCHAR(64),
       share_blocked BOOLEAN DEFAULT FALSE,
       imported_from_share BOOLEAN DEFAULT FALSE,
+      source_sheet_id INTEGER,
+      shared_view_count INTEGER DEFAULT 0,
+      shared_solve_count INTEGER DEFAULT 0,
       shared_at TIMESTAMP,
       user_id VARCHAR(128) NOT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -388,6 +391,21 @@ async function setupTables() {
 
   await sql`
     ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS source_sheet_id INTEGER;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS shared_view_count INTEGER DEFAULT 0;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS shared_solve_count INTEGER DEFAULT 0;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
     ADD COLUMN IF NOT EXISTS shared_at TIMESTAMP;
   `;
 
@@ -410,6 +428,12 @@ async function setupTables() {
   await sql`
     CREATE INDEX IF NOT EXISTS idx_answer_sheets_owner_shared
     ON answer_sheets (user_id, is_shared, share_blocked, shared_at DESC);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_sheets_source_sheet
+    ON answer_sheets (source_sheet_id)
+    WHERE source_sheet_id IS NOT NULL;
   `;
 
   await sql`
@@ -501,6 +525,23 @@ async function setupTables() {
   await sql`
     CREATE INDEX IF NOT EXISTS idx_answer_attempts_sheet_question
     ON answer_attempts (sheet_id, question_number, is_correct, created_at DESC);
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS shared_sheet_engagements (
+      sheet_id INTEGER NOT NULL,
+      user_id VARCHAR(128) NOT NULL,
+      viewed_at TIMESTAMP,
+      solved_at TIMESTAMP,
+      PRIMARY KEY (sheet_id, user_id),
+      CONSTRAINT fk_shared_engagement_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE,
+      CONSTRAINT fk_shared_engagement_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_shared_sheet_engagements_user
+    ON shared_sheet_engagements (user_id, viewed_at DESC, solved_at DESC);
   `;
 
   await sql`
@@ -845,6 +886,8 @@ export async function getUserSheets(userId: string) {
       s.share_token as "shareToken",
       COALESCE(s.share_blocked, false) as "shareBlocked",
       COALESCE(s.imported_from_share, false) as "importedFromShare",
+      COALESCE(s.shared_view_count, 0)::int as "sharedViewCount",
+      COALESCE(s.shared_solve_count, 0)::int as "sharedSolveCount",
       s.shared_at as "sharedAt",
       s.user_id as "userId",
       s.created_at as "createdAt",
@@ -1249,6 +1292,35 @@ export async function saveUserProgress(
       updated_at = CURRENT_TIMESTAMP
   `;
 
+  if (isGraded) {
+    const sourceRows = await sql`
+      SELECT source_sheet_id as "sourceSheetId"
+      FROM answer_sheets
+      WHERE id = ${sheetId} AND user_id = ${userId}
+      LIMIT 1
+    `;
+    const sourceSheetId = Number(sourceRows[0]?.sourceSheetId ?? 0);
+
+    if (sourceSheetId > 0) {
+      const solvedRows = await sql`
+        INSERT INTO shared_sheet_engagements (sheet_id, user_id, solved_at)
+        VALUES (${sourceSheetId}, ${userId}, CURRENT_TIMESTAMP)
+        ON CONFLICT (sheet_id, user_id)
+        DO UPDATE SET solved_at = COALESCE(shared_sheet_engagements.solved_at, EXCLUDED.solved_at)
+        WHERE shared_sheet_engagements.solved_at IS NULL
+        RETURNING sheet_id
+      `;
+
+      if (solvedRows.length > 0) {
+        await sql`
+          UPDATE answer_sheets
+          SET shared_solve_count = COALESCE(shared_solve_count, 0) + 1
+          WHERE id = ${sourceSheetId}
+        `;
+      }
+    }
+  }
+
   return { success: true };
 }
 
@@ -1557,6 +1629,8 @@ export async function getSharedSheets(query = "", ownerUserId?: string | null) {
       s.mock_subject as "mockSubject",
       s.share_token as "shareToken",
       s.shared_at as "sharedAt",
+      COALESCE(s.shared_view_count, 0)::int as "sharedViewCount",
+      COALESCE(s.shared_solve_count, 0)::int as "sharedSolveCount",
       u.email as "ownerEmail",
       COUNT(r.id)::int as "reportCount"
     FROM answer_sheets s
@@ -1607,13 +1681,14 @@ export async function getSharedSheetGroups(query = "", ownerUserId?: string | nu
   return rows;
 }
 
-export async function getSharedSheetByToken(token: string) {
+export async function getSharedSheetByToken(token: string, viewerUserId?: string | null) {
   await ensureTables();
   const sql = getDb();
 
   const rows = await sql`
     SELECT
       s.id,
+      s.user_id as "userId",
       s.title,
       s.page_label as "pageLabel",
       s.columns,
@@ -1624,6 +1699,8 @@ export async function getSharedSheetByToken(token: string) {
       s.default_score_points as "defaultScorePoints",
       s.share_token as "shareToken",
       s.shared_at as "sharedAt",
+      COALESCE(s.shared_view_count, 0)::int as "sharedViewCount",
+      COALESCE(s.shared_solve_count, 0)::int as "sharedSolveCount",
       u.email as "ownerEmail"
     FROM answer_sheets s
     LEFT JOIN users u ON u.id = s.user_id
@@ -1632,6 +1709,31 @@ export async function getSharedSheetByToken(token: string) {
       AND COALESCE(s.share_blocked, false) = false
     LIMIT 1
   `;
+
+  const sheet = rows[0];
+  if (sheet && viewerUserId && String(sheet.userId) !== viewerUserId) {
+    await sql`
+      INSERT INTO users (id, email)
+      VALUES (${viewerUserId}, null)
+      ON CONFLICT (id) DO NOTHING
+    `;
+
+    const viewedRows = await sql`
+      INSERT INTO shared_sheet_engagements (sheet_id, user_id, viewed_at)
+      VALUES (${Number(sheet.id)}, ${viewerUserId}, CURRENT_TIMESTAMP)
+      ON CONFLICT (sheet_id, user_id) DO NOTHING
+      RETURNING sheet_id
+    `;
+
+    if (viewedRows.length > 0) {
+      await sql`
+        UPDATE answer_sheets
+        SET shared_view_count = COALESCE(shared_view_count, 0) + 1
+        WHERE id = ${Number(sheet.id)}
+      `;
+      sheet.sharedViewCount = Number(sheet.sharedViewCount ?? 0) + 1;
+    }
+  }
 
   return rows[0] ?? null;
 }
@@ -1658,6 +1760,7 @@ export async function cloneSharedSheet(token: string, userId: string) {
       mock_subject,
       default_score_points,
       imported_from_share,
+      source_sheet_id,
       user_id
     )
     SELECT
@@ -1671,6 +1774,7 @@ export async function cloneSharedSheet(token: string, userId: string) {
       mock_subject,
       default_score_points,
       TRUE,
+      id,
       ${userId}
     FROM answer_sheets
     WHERE share_token = ${token}
@@ -1754,6 +1858,7 @@ export async function cloneSharedSheetGroup(token: string, userId: string) {
   const sourceGroupId = Number(groups[0].id);
   const sourceSheets = await sql`
     SELECT
+      s.id,
       s.title,
       s.page_label,
       s.columns,
@@ -1793,6 +1898,7 @@ export async function cloneSharedSheetGroup(token: string, userId: string) {
         mock_subject,
         default_score_points,
         imported_from_share,
+        source_sheet_id,
         user_id
       )
       VALUES (
@@ -1806,6 +1912,7 @@ export async function cloneSharedSheetGroup(token: string, userId: string) {
         ${sheet.mock_subject ?? null},
         ${sheet.default_score_points ? JSON.stringify(sheet.default_score_points) : null},
         TRUE,
+        ${Number(sheet.id)},
         ${userId}
       )
       RETURNING id
