@@ -31,6 +31,7 @@ type ScanResult = {
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
 type MockMathGrade = "high12" | "high3";
+type OcrScanMode = "quick" | "solution";
 
 const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string }> = [
   { value: "korean", label: "국어" },
@@ -169,6 +170,7 @@ export default function CreateOcrPage() {
   const [ocrFileLabel, setOcrFileLabel] = useState("");
   const [ocrTitleInput, setOcrTitleInput] = useState("");
   const [saving, setSaving] = useState(false);
+  const [ocrScanMode, setOcrScanMode] = useState<OcrScanMode>("quick");
   const [purpose, setPurpose] = useState<SheetPurpose>("workbook");
   const [mockSubject, setMockSubject] = useState<MockSubject>("math");
   const [mockMathGrade, setMockMathGrade] = useState<MockMathGrade>("high12");
@@ -189,7 +191,7 @@ export default function CreateOcrPage() {
 
   const runOcrProcessing = async (file: File) => {
     setOcrStatus("scanning");
-    setOcrScanLabel("AI 빠답 스캔 준비 중");
+    setOcrScanLabel(ocrScanMode === "solution" ? "AI 해설지 스캔 준비 중" : "AI 빠답 스캔 준비 중");
     setOcrProgress(1);
     setOcrResult(null);
 
@@ -202,11 +204,18 @@ export default function CreateOcrPage() {
       setOcrScanLabel(file.type === "application/pdf" ? "PDF를 AI 입력으로 변환 중" : "파일을 AI 입력으로 변환 중");
       const dataUrl = await readImageAsOptimizedDataUrl(file);
       setOcrProgress(35);
-      setOcrScanLabel(file.type === "application/pdf" ? "AI가 PDF 답지를 읽고 JSON으로 정리 중" : "AI가 이미지를 읽고 JSON 정답 데이터로 정리 중");
+      setOcrScanLabel(
+        ocrScanMode === "solution"
+          ? "AI가 해설지에서 최종 정답만 찾는 중"
+          : file.type === "application/pdf"
+            ? "AI가 PDF 답지를 읽고 JSON으로 정리 중"
+            : "AI가 이미지를 읽고 JSON 정답 데이터로 정리 중",
+      );
       const parsed = await extractAnswersWithVision({
         fileName: file.name,
         mimeType: file.type || "application/octet-stream",
         dataUrl,
+        scanMode: ocrScanMode,
       });
       setOcrResult(parsed);
       setOcrTitleInput((prev) => prev.trim() || getAutoOcrTitle(parsed));
@@ -305,6 +314,29 @@ export default function CreateOcrPage() {
 
         <div className="grid gap-6 md:grid-cols-[1fr_1.2fr]">
           <div className="border border-[#cfd7cc] bg-white p-5 flex flex-col gap-4">
+            <div>
+              <p className="text-xs font-black text-[#566158]">스캔 유형</p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {[
+                  ["quick", "빠답"],
+                  ["solution", "해설지"],
+                ].map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setOcrScanMode(value as OcrScanMode)}
+                    className={`h-10 rounded-xl border text-xs font-black transition ${
+                      ocrScanMode === value
+                        ? "border-[#214832] bg-[#214832] text-white"
+                        : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="relative min-h-[300px] overflow-hidden border border-[#232a25] bg-[#1d241f] flex items-center justify-center">
               {ocrPreviewUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -368,13 +400,15 @@ export default function CreateOcrPage() {
               </button>
             </div>
             <p className="text-[11px] font-bold leading-5 text-[#667067]">
-              iPad에서 카메라 화면이 검게 보이면 사진 앱으로 먼저 촬영한 뒤 파일 선택을 사용하거나 PDF 답지를 바로 올릴 수 있습니다.
+              해설지는 풀이 과정 중 최종 정답만 추출합니다. iPad 카메라가 검게 보이면 파일 선택을 사용해 주세요.
             </p>
           </div>
 
           <div className="border border-[#cfd7cc] bg-white p-5 flex flex-col justify-between">
             <div>
-              <h3 className="font-bold text-sm text-[#101612]">AI 추출 빠답 목록</h3>
+              <h3 className="font-bold text-sm text-[#101612]">
+                {ocrScanMode === "solution" ? "AI 추출 해설지 정답" : "AI 추출 빠답 목록"}
+              </h3>
               {ocrResult ? (
                 <div className="mt-3">
                   <label className="block text-xs font-bold text-[#566158] mb-1">정답지 타이틀</label>
@@ -487,7 +521,11 @@ export default function CreateOcrPage() {
                   </div>
                 </div>
               ) : (
-                <p className="mt-4 text-xs text-[#667067]">빠답 이미지/PDF를 올리면 AI가 직접 읽고 문항 번호와 답만 JSON으로 추출합니다.</p>
+                <p className="mt-4 text-xs text-[#667067]">
+                  {ocrScanMode === "solution"
+                    ? "해설지 이미지/PDF를 올리면 AI가 풀이에서 최종 정답만 추출합니다."
+                    : "빠답 이미지/PDF를 올리면 AI가 직접 읽고 문항 번호와 답만 JSON으로 추출합니다."}
+                </p>
               )}
             </div>
 

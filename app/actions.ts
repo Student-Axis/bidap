@@ -21,6 +21,7 @@ type StoredAnswer = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
+type VisionScanMode = "quick" | "solution";
 
 // Gemini Vision 추출 결과 (answer-extractor 스키마와 동일)
 type GeminiItem = {
@@ -59,6 +60,20 @@ const GEMINI_VISION_PROMPT = `너는 한국 문제집 "빠른 답지" 이미지/
 - 배점이 명시돼 있으면(예: (3점)) score에 숫자로, 없으면 null.
 - 번호는 빠짐없이, 작은 번호부터 순서대로. 흐리거나 애매해도 최선으로 추정하라.
 - 입력 파일에 없는 문항을 지어내지 마라.
+
+반드시 지정된 JSON 스키마로만 응답한다.`;
+
+const GEMINI_SOLUTION_PROMPT = `너는 한국 문제집/해설지 이미지/PDF를 읽어 각 문항의 최종 정답만 구조화하는 OCR 엔진이다.
+입력 파일은 빠른 답지 표가 아닐 수 있고, 문제 번호마다 풀이 과정과 해설, 선택지, 최종 답이 섞여 있을 수 있다.
+
+규칙:
+- 각 문항에서 "정답", "답", "해답", "따라서", "그러므로" 근처의 최종 답만 추출한다.
+- 풀이 중간 계산값, 예시 숫자, 선택지 번호 목록을 정답으로 착각하지 마라.
+- 객관식 정답은 동그라미 숫자(①②③④⑤)나 선택된 번호가 보이면 그대로 출력한다. 1,2,3 같은 맨숫자로 바꾸지 마라.
+- 단답/서술형 정답은 최종 답을 보이는 그대로 출력한다 (예: "x=3", "ㄱ,ㄷ", "5/2").
+- 단원/대단원 제목이 보이면 unit으로 묶고, 없으면 unit을 "전체"로 한다.
+- 배점이 명시돼 있으면(예: (3점)) score에 숫자로, 없으면 null.
+- 번호는 작은 번호부터 순서대로. 최종 답을 확정하기 어려운 문항은 지어내지 말고 제외한다.
 
 반드시 지정된 JSON 스키마로만 응답한다.`;
 
@@ -107,7 +122,7 @@ function sleep(ms: number) {
 
 // Gemini Vision 호출. 이미지(base64) → { units } 구조 JSON.
 // GEMINI_API_KEY는 서버 환경변수에서만 읽어 클라이언트에 노출되지 않는다.
-async function extractWithGemini(data: { mimeType: string; base64: string }): Promise<GeminiUnit[]> {
+async function extractWithGemini(data: { mimeType: string; base64: string; scanMode?: VisionScanMode }): Promise<GeminiUnit[]> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY 환경 변수가 없습니다.");
@@ -120,7 +135,7 @@ async function extractWithGemini(data: { mimeType: string; base64: string }): Pr
       {
         role: "user",
         parts: [
-          { text: GEMINI_VISION_PROMPT },
+          { text: data.scanMode === "solution" ? GEMINI_SOLUTION_PROMPT : GEMINI_VISION_PROMPT },
           { inline_data: { mime_type: data.mimeType, data: data.base64 } },
         ],
       },
@@ -183,7 +198,7 @@ async function extractWithGemini(data: { mimeType: string; base64: string }): Pr
 
 // Gemini { units } → bidap ScanResult 변환.
 // 단원 정보를 unitName/isUnitStart/unitRowSpan에 채워 넣는다.
-function buildScanResultFromGeminiUnits(units: GeminiUnit[]) {
+function buildScanResultFromGeminiUnits(units: GeminiUnit[], scanMode: VisionScanMode = "quick") {
   const flat: StoredAnswer[] = [];
 
   for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
@@ -236,12 +251,14 @@ function buildScanResultFromGeminiUnits(units: GeminiUnit[]) {
   );
 
   return {
-    title: "AI 빠답 스캔",
+    title: scanMode === "solution" ? "AI 해설지 스캔" : "AI 빠답 스캔",
     pageLabel: `${answersWithColumns[0].number}-${answersWithColumns[answersWithColumns.length - 1].number}`,
     columns: inferredColumns,
     answers: answersWithColumns,
     warnings: [
-      "AI 이미지 스캔으로 추출했습니다. 저장 전 번호와 답을 확인해 주세요.",
+      scanMode === "solution"
+        ? "AI 해설지 스캔으로 최종 정답만 추출했습니다. 저장 전 번호와 답을 확인해 주세요."
+        : "AI 빠답 스캔으로 추출했습니다. 저장 전 번호와 답을 확인해 주세요.",
       ...(unitLabels.length > 0 ? [`인식된 단원: ${unitLabels.join(", ")}`] : []),
     ],
     ocrText: JSON.stringify(units),
@@ -807,14 +824,16 @@ export async function extractAnswersWithVision(data: {
   fileName: string;
   mimeType: string;
   dataUrl: string;
+  scanMode?: VisionScanMode;
 }) {
   const commaIndex = data.dataUrl.indexOf(",");
   const base64 = commaIndex >= 0 ? data.dataUrl.slice(commaIndex + 1) : data.dataUrl;
   const mimeMatch = /^data:([^;,]+)[;,]/.exec(data.dataUrl);
   const mimeType = mimeMatch?.[1] || data.mimeType || "image/png";
 
-  const units = await extractWithGemini({ mimeType, base64 });
-  return buildScanResultFromGeminiUnits(units);
+  const scanMode = data.scanMode === "solution" ? "solution" : "quick";
+  const units = await extractWithGemini({ mimeType, base64, scanMode });
+  return buildScanResultFromGeminiUnits(units, scanMode);
 }
 
 export async function saveAnswerSheet(data: {
