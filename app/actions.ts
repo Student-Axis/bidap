@@ -49,8 +49,8 @@ function stripJsonFence(text: string) {
     .trim();
 }
 
-const GEMINI_VISION_PROMPT = `너는 한국 문제집 "빠른 답지" 이미지를 읽어 정답을 구조화하는 OCR 엔진이다.
-이미지에는 보통 [문항번호][정답]이 격자/표 형태로 빽빽하게 배열돼 있다.
+const GEMINI_VISION_PROMPT = `너는 한국 문제집 "빠른 답지" 이미지/PDF를 읽어 정답을 구조화하는 OCR 엔진이다.
+입력 파일에는 보통 [문항번호][정답]이 격자/표 형태로 빽빽하게 배열돼 있다.
 
 규칙:
 - 객관식 정답은 동그라미 숫자(①②③④⑤)를 **그대로** 출력한다. 1,2,3 같은 맨숫자로 바꾸지 마라.
@@ -58,7 +58,7 @@ const GEMINI_VISION_PROMPT = `너는 한국 문제집 "빠른 답지" 이미지�
 - 단원/대단원 제목이 보이면 unit으로 묶고, 없으면 unit을 "전체"로 한다.
 - 배점이 명시돼 있으면(예: (3점)) score에 숫자로, 없으면 null.
 - 번호는 빠짐없이, 작은 번호부터 순서대로. 흐리거나 애매해도 최선으로 추정하라.
-- 이미지에 없는 문항을 지어내지 마라.
+- 입력 파일에 없는 문항을 지어내지 마라.
 
 반드시 지정된 JSON 스키마로만 응답한다.`;
 
@@ -808,10 +808,6 @@ export async function extractAnswersWithVision(data: {
   mimeType: string;
   dataUrl: string;
 }) {
-  if (data.mimeType === "application/pdf") {
-    throw new Error("AI 이미지 스캔은 현재 이미지 파일만 지원합니다. PDF는 이미지로 변환해서 올려 주세요.");
-  }
-
   const commaIndex = data.dataUrl.indexOf(",");
   const base64 = commaIndex >= 0 ? data.dataUrl.slice(commaIndex + 1) : data.dataUrl;
   const mimeMatch = /^data:([^;,]+)[;,]/.exec(data.dataUrl);

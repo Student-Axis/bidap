@@ -45,6 +45,12 @@ const MOCK_MATH_GRADE_LABELS: Record<MockMathGrade, string> = {
   high3: "고3",
 };
 
+function formatFileSize(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)}KB`;
+  return `${bytes}B`;
+}
+
 function isMathShortAnswer(questionNumber: number, grade: MockMathGrade) {
   if (grade === "high3") {
     return (questionNumber >= 16 && questionNumber <= 22) || questionNumber >= 29;
@@ -160,6 +166,7 @@ export default function CreateOcrPage() {
   const [ocrScanLabel, setOcrScanLabel] = useState("대기 중");
   const [ocrResult, setOcrResult] = useState<ScanResult | null>(null);
   const [ocrPreviewUrl, setOcrPreviewUrl] = useState<string | null>(null);
+  const [ocrFileLabel, setOcrFileLabel] = useState("");
   const [ocrTitleInput, setOcrTitleInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [purpose, setPurpose] = useState<SheetPurpose>("workbook");
@@ -192,10 +199,10 @@ export default function CreateOcrPage() {
       }
 
       setOcrProgress(15);
-      setOcrScanLabel("파일을 AI 입력으로 변환 중");
+      setOcrScanLabel(file.type === "application/pdf" ? "PDF를 AI 입력으로 변환 중" : "파일을 AI 입력으로 변환 중");
       const dataUrl = await readImageAsOptimizedDataUrl(file);
       setOcrProgress(35);
-      setOcrScanLabel("AI가 이미지를 읽고 JSON 정답 데이터로 정리 중");
+      setOcrScanLabel(file.type === "application/pdf" ? "AI가 PDF 답지를 읽고 JSON으로 정리 중" : "AI가 이미지를 읽고 JSON 정답 데이터로 정리 중");
       const parsed = await extractAnswersWithVision({
         fileName: file.name,
         mimeType: file.type || "application/octet-stream",
@@ -208,7 +215,7 @@ export default function CreateOcrPage() {
       setOcrScanLabel("스캔 완료");
     } catch (e) {
       console.error(e);
-      alert(e instanceof Error ? e.message : "AI 이미지 스캔 실패");
+      alert(e instanceof Error ? e.message : "AI 스캔 실패");
       setOcrStatus("idle");
     }
   };
@@ -266,6 +273,10 @@ export default function CreateOcrPage() {
 
   const handlePickedFile = (file: File | undefined) => {
     if (!file) return;
+    if (ocrPreviewUrl) {
+      URL.revokeObjectURL(ocrPreviewUrl);
+    }
+    setOcrFileLabel(`${file.name} · ${formatFileSize(file.size)}`);
     setOcrPreviewUrl(file.type.startsWith("image/") ? URL.createObjectURL(file) : null);
     void runOcrProcessing(file);
   };
@@ -283,7 +294,7 @@ export default function CreateOcrPage() {
       )}
       <div className="mx-auto max-w-4xl">
         <div className="mb-6 flex items-center justify-between">
-          <h2 className="text-xl font-bold">AI 빠답 이미지 스캔</h2>
+          <h2 className="text-xl font-bold">AI 빠답 이미지/PDF 스캔</h2>
           <button
             onClick={() => router.push("/")}
             className="text-xs font-semibold text-[#566158] border border-[#cfd7cc] bg-white px-3 py-1.5 hover:bg-[#f1f4ef] cursor-pointer"
@@ -298,8 +309,15 @@ export default function CreateOcrPage() {
               {ocrPreviewUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={ocrPreviewUrl} alt="지면 사진" className="w-full h-full object-cover" />
+              ) : ocrFileLabel ? (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#fbfcfa] px-4 text-center">
+                  <span className="rounded-full border border-[#cfd7cc] bg-white px-3 py-1 text-[11px] font-black text-[#214832]">
+                    PDF
+                  </span>
+                  <span className="max-w-full truncate text-xs font-black text-[#566158]">{ocrFileLabel}</span>
+                </div>
               ) : (
-                <span className="text-xs text-[#b9c3ba]">이미지 업로드 대기</span>
+                <span className="text-xs text-[#b9c3ba]">이미지/PDF 업로드 대기</span>
               )}
 
               {ocrStatus === "scanning" && (
@@ -327,7 +345,7 @@ export default function CreateOcrPage() {
               ref={fileInputRef}
               className="hidden"
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf,.pdf"
               onChange={(e) => {
                 handlePickedFile(e.target.files?.[0]);
                 e.currentTarget.value = "";
@@ -346,11 +364,11 @@ export default function CreateOcrPage() {
                 onClick={() => fileInputRef.current?.click()}
                 className="h-11 border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
               >
-                사진에서 선택해서 AI 스캔
+                파일에서 선택해서 AI 스캔
               </button>
             </div>
             <p className="text-[11px] font-bold leading-5 text-[#667067]">
-              iPad에서 카메라 화면이 검게 보이면 iPadOS 카메라 권한/브라우저 캡처 문제일 수 있어요. 사진 앱으로 먼저 촬영한 뒤 사진에서 선택을 사용하면 바로 스캔할 수 있습니다.
+              iPad에서 카메라 화면이 검게 보이면 사진 앱으로 먼저 촬영한 뒤 파일 선택을 사용하거나 PDF 답지를 바로 올릴 수 있습니다.
             </p>
           </div>
 
@@ -469,7 +487,7 @@ export default function CreateOcrPage() {
                   </div>
                 </div>
               ) : (
-                <p className="mt-4 text-xs text-[#667067]">빠답 이미지를 올리면 AI가 직접 읽고 문항 번호와 답만 JSON으로 추출합니다.</p>
+                <p className="mt-4 text-xs text-[#667067]">빠답 이미지/PDF를 올리면 AI가 직접 읽고 문항 번호와 답만 JSON으로 추출합니다.</p>
               )}
             </div>
 
