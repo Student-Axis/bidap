@@ -669,9 +669,6 @@ export default function GradingPage() {
       ...workbookSubmitted,
       [currentWorkbookItem.number]: true,
     };
-    const isFixingWrongAttempt = attemptHistory.some(
-      (attempt) => attempt.questionNumber === currentWorkbookItem.number && !attempt.isCorrect,
-    );
     if (!isCorrectNow) {
       setUserAnswers(nextAnswers);
     }
@@ -700,10 +697,9 @@ export default function GradingPage() {
     if (isCorrectNow && workbookIndex < answersList.length - 1) {
       const nextIndex = findNextWorkbookUnsolvedIndex(workbookIndex, nextAnswers, nextSubmitted);
       if (nextIndex >= 0) {
-        const delay = isFixingWrongAttempt ? 0 : 1000;
         window.setTimeout(() => {
           moveToWorkbookIndex(nextIndex);
-        }, delay);
+        }, 1000);
       }
     }
   };
