@@ -24,6 +24,15 @@ type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
 type ExamPointMode = "one" | "two" | "three" | "hundred" | "custom";
 type MockMathGrade = "high12" | "high3";
+type JsonPasteResult = {
+  title?: string;
+  subject?: string;
+  purpose?: SheetPurpose;
+  mockSubject?: MockSubject;
+  answers: ExtractedAnswer[];
+  scorePoints?: Record<number, number>;
+  unitNames?: string[];
+};
 
 const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string; count: number }> = [
   { value: "korean", label: "국어", count: 45 },
@@ -189,6 +198,187 @@ function syncExamScorePoints(
   );
 }
 
+function stripJsonFence(raw: string) {
+  return raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function pickString(record: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number") return String(value);
+  }
+  return "";
+}
+
+function pickNumber(record: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = record[key];
+    const numeric = typeof value === "number" ? value : typeof value === "string" ? Number(value.trim()) : NaN;
+    if (Number.isFinite(numeric)) return numeric;
+  }
+  return undefined;
+}
+
+function normalizePastedKind(answer: string, rawKind: string) {
+  const kind = rawKind.toLowerCase();
+  if (kind.includes("short") || kind.includes("text") || kind.includes("단답") || kind.includes("주관")) {
+    return "short" as const;
+  }
+  if (kind.includes("choice") || kind.includes("객관") || kind.includes("선택")) {
+    return "choice" as const;
+  }
+  return /^[1-5]$/.test(answer) ? ("choice" as const) : ("short" as const);
+}
+
+function normalizePastedPurpose(value: string): SheetPurpose | undefined {
+  const lower = value.toLowerCase();
+  if (lower.includes("mock") || value.includes("모의")) return "mock";
+  if (lower.includes("exam") || value.includes("시험")) return "exam";
+  if (lower.includes("workbook") || value.includes("문제")) return "workbook";
+  return undefined;
+}
+
+function normalizePastedMockSubject(value: string): MockSubject | undefined {
+  const lower = value.toLowerCase();
+  if (lower.includes("korean") || value.includes("국어")) return "korean";
+  if (lower.includes("math") || value.includes("수학")) return "math";
+  if (lower.includes("english") || value.includes("영어")) return "english";
+  if (lower.includes("history") || value.includes("한국")) return "history";
+  if (lower.includes("inquiry") || value.includes("탐구")) return "inquiry";
+  return undefined;
+}
+
+function parsePastedAnswerEntry(value: unknown, fallbackNumber?: number): ExtractedAnswer | null {
+  if (typeof value === "string" || typeof value === "number") {
+    if (!fallbackNumber) return null;
+    const answer = String(value).trim();
+    if (!answer) return null;
+    return {
+      number: fallbackNumber,
+      answer,
+      kind: normalizePastedKind(answer, ""),
+      confidence: 100,
+      column: Math.ceil(fallbackNumber / 20),
+    };
+  }
+
+  const record = asRecord(value);
+  if (!record) return null;
+  const number = pickNumber(record, ["number", "questionNumber", "question", "no", "num", "q", "id"]) ?? fallbackNumber;
+  const answer = pickString(record, ["answer", "correctAnswer", "value", "ans", "selectedAnswer", "정답"]);
+  if (!number || !answer) return null;
+
+  return {
+    number,
+    answer,
+    kind: normalizePastedKind(answer, pickString(record, ["kind", "type", "answerType", "유형"])),
+    confidence: pickNumber(record, ["confidence", "score", "확신도"]) ?? 100,
+    column: Math.ceil(number / 20),
+    unitName: pickString(record, ["unitName", "unit", "chapter", "단원"]) || undefined,
+  };
+}
+
+function parsePastedAnswers(value: unknown): ExtractedAnswer[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((item, index) => parsePastedAnswerEntry(item, index + 1))
+      .filter((item): item is ExtractedAnswer => Boolean(item));
+  }
+
+  const record = asRecord(value);
+  if (!record) return [];
+
+  const nestedAnswers = record.answers ?? record.answerList ?? record.items ?? record.questions ?? record.data;
+  if (nestedAnswers && nestedAnswers !== value) {
+    const nested = parsePastedAnswers(nestedAnswers);
+    if (nested.length > 0) return nested;
+  }
+
+  return Object.entries(record)
+    .map(([key, item]) => {
+      const numericKey = Number(key);
+      return Number.isFinite(numericKey) ? parsePastedAnswerEntry(item, numericKey) : null;
+    })
+    .filter((item): item is ExtractedAnswer => Boolean(item));
+}
+
+function parsePastedScorePoints(value: unknown) {
+  const record = asRecord(value);
+  if (!record) return undefined;
+  const scoreSource = asRecord(record.scorePoints ?? record.scores ?? record.points ?? record.defaultScorePoints);
+  if (!scoreSource) return undefined;
+
+  const entries = Object.entries(scoreSource)
+    .map(([key, point]) => {
+      const questionNumber = Number(key);
+      const numericPoint = typeof point === "number" ? point : typeof point === "string" ? Number(point.trim()) : NaN;
+      return Number.isFinite(questionNumber) && Number.isFinite(numericPoint)
+        ? ([questionNumber, Math.max(0, numericPoint)] as const)
+        : null;
+    })
+    .filter((item): item is readonly [number, number] => Boolean(item));
+
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+function applyPastedUnitMetadata(answers: ExtractedAnswer[]) {
+  const unitNames = Array.from(new Set(answers.map((item) => item.unitName?.trim()).filter(Boolean))) as string[];
+  if (unitNames.length === 0) return { answers: answers.map(stripUnitMetadata), unitNames: undefined };
+
+  return {
+    unitNames,
+    answers: answers.map((answer, index, list) => {
+      const unitName = answer.unitName?.trim() || unitNames[0];
+      const unitIndex = Math.max(0, unitNames.indexOf(unitName));
+      const isUnitStart = index === 0 || list[index - 1].unitName !== unitName;
+      const rowSpan = list.slice(index).findIndex((item) => item.unitName !== unitName);
+      return {
+        ...answer,
+        unitName,
+        unitIndex,
+        isUnitStart,
+        unitRowSpan: isUnitStart ? (rowSpan === -1 ? list.length - index : rowSpan) : undefined,
+      };
+    }),
+  };
+}
+
+function parseJsonPaste(raw: string): JsonPasteResult {
+  const parsed = JSON.parse(stripJsonFence(raw)) as unknown;
+  const record = asRecord(parsed);
+  const answers = parsePastedAnswers(parsed)
+    .sort((a, b) => a.number - b.number)
+    .map((item) => ({
+      ...item,
+      answer: item.answer.trim(),
+      column: Math.ceil(item.number / 20),
+    }));
+
+  if (answers.length === 0) {
+    throw new Error("문항 번호와 정답을 찾지 못했습니다.");
+  }
+
+  return {
+    title: record ? pickString(record, ["title", "name", "sheetName", "examName", "정답지명"]) : undefined,
+    subject: record ? pickString(record, ["subject", "pageLabel", "course", "과목"]) : undefined,
+    purpose: record ? normalizePastedPurpose(pickString(record, ["purpose", "mode", "type", "용도"])) : undefined,
+    mockSubject: record ? normalizePastedMockSubject(pickString(record, ["mockSubject", "subject", "pageLabel", "과목"])) : undefined,
+    answers,
+    scorePoints: parsePastedScorePoints(parsed),
+  };
+}
+
 export default function CreateManualPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -212,6 +402,8 @@ export default function CreateManualPage() {
   const [unitMode, setUnitMode] = useState(false);
   const [unitRowCount, setUnitRowCount] = useState(5);
   const [unitNames, setUnitNames] = useState<string[]>(["1단원"]);
+  const [jsonPasteText, setJsonPasteText] = useState("");
+  const [jsonPasteError, setJsonPasteError] = useState("");
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -319,6 +511,58 @@ export default function CreateManualPage() {
     const safePoint = Math.max(0, point);
     setExamPointMode("custom");
     setExamScorePoints((prev) => ({ ...prev, [questionNumber]: safePoint }));
+  };
+
+  const handleApplyJsonPaste = () => {
+    if (!jsonPasteText.trim()) {
+      setJsonPasteError("붙여넣을 JSON을 입력해 주세요.");
+      return;
+    }
+
+    try {
+      const parsed = parseJsonPaste(jsonPasteText);
+      const pastedUnits = applyPastedUnitMetadata(parsed.answers);
+      const hasPastedUnits = Boolean(pastedUnits.unitNames?.length);
+      const nextCount = parsed.answers.length;
+      const nextPurpose = parsed.purpose ?? purpose;
+      const nextMockSubject = parsed.mockSubject ?? mockSubject;
+      const nextSubject = parsed.subject || MOCK_SUBJECTS.find((item) => item.value === nextMockSubject)?.label || subject;
+      const nextUnitRowCount = hasPastedUnits
+        ? Math.max(1, pastedUnits.answers.find((item) => item.isUnitStart)?.unitRowSpan ?? unitRowCount)
+        : unitRowCount;
+      const nextUnitNames = hasPastedUnits
+        ? pastedUnits.unitNames ?? unitNames
+        : normalizeUnitNames(unitNames, nextCount, nextUnitRowCount);
+      const nextAnswers = nextPurpose === "mock"
+        ? applyMockSubjectRules(pastedUnits.answers, nextMockSubject, mockMathGrade)
+        : pastedUnits.answers;
+      const nextWithUnits = hasPastedUnits
+        ? nextAnswers
+        : applyUnitMetadata(nextAnswers, unitMode, nextUnitRowCount, nextUnitNames);
+
+      if (parsed.title) setManualTitle(parsed.title);
+      if (nextSubject) setSubject(nextSubject);
+      setPurpose(nextPurpose);
+      setMockSubject(nextMockSubject);
+      setManualCount(nextCount);
+      setUnitMode(hasPastedUnits || unitMode);
+      setUnitRowCount(nextUnitRowCount);
+      setUnitNames(nextUnitNames);
+      setManualAnswers(nextWithUnits);
+
+      if (nextPurpose === "exam") {
+        setExamPointMode(parsed.scorePoints ? "custom" : examPointMode);
+        setExamScorePoints((points) =>
+          parsed.scorePoints
+            ? syncExamScorePoints(nextWithUnits, "custom", parsed.scorePoints)
+            : syncExamScorePoints(nextWithUnits, examPointMode, points),
+        );
+      }
+
+      setJsonPasteError("");
+    } catch (error) {
+      setJsonPasteError(error instanceof Error ? error.message : "JSON을 읽지 못했습니다.");
+    }
   };
 
   const userAnswersMap = useMemo(() => {
@@ -519,6 +763,47 @@ export default function CreateManualPage() {
           <div className="flex items-center border border-dashed border-[#cfd7cc] bg-[#fbfcfa] px-3 text-xs font-semibold text-[#667067]">
             문제집은 한 문제씩 입력하고 바로 채점하는 흐름에 적합합니다.
           </div>
+        )}
+      </div>
+
+      <div className="mb-3 w-full max-w-7xl border border-[#cfd7cc] bg-white p-3 shadow-xs lg:p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <label className="min-w-0 flex-1">
+            <span className="text-xs font-black text-[#566158]">JSON 붙여넣기</span>
+            <textarea
+              value={jsonPasteText}
+              onChange={(event) => {
+                setJsonPasteText(event.target.value);
+                if (jsonPasteError) setJsonPasteError("");
+              }}
+              rows={3}
+              spellCheck={false}
+              placeholder='{"title":"교재명","subject":"수학","answers":[{"number":1,"answer":"5"},{"number":2,"answer":"12","kind":"short"}]}'
+              className="mt-2 min-h-24 w-full resize-y rounded-xl border border-[#cfd7cc] bg-[#fbfcfa] px-3 py-2 font-mono text-sm font-semibold text-[#111827] placeholder:text-[#9ca3af] focus:border-[#214832] focus:outline-hidden sm:min-h-20"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2 sm:w-56 sm:grid-cols-1">
+            <button
+              type="button"
+              onClick={handleApplyJsonPaste}
+              className="h-11 rounded-xl border border-[#214832] bg-[#214832] px-4 text-sm font-black text-white transition hover:bg-[#2f5f43]"
+            >
+              JSON 적용
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setJsonPasteText("");
+                setJsonPasteError("");
+              }}
+              className="h-11 rounded-xl border border-[#cfd7cc] bg-[#f8fafc] px-4 text-sm font-black text-[#214832] transition hover:bg-white"
+            >
+              비우기
+            </button>
+          </div>
+        </div>
+        {jsonPasteError && (
+          <p className="mt-2 text-xs font-black text-[#a12a1f]">{jsonPasteError}</p>
         )}
       </div>
 
