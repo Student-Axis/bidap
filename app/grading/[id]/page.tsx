@@ -422,6 +422,21 @@ export default function GradingPage() {
     () => attemptHistory.filter((attempt) => !attempt.isCorrect).length,
     [attemptHistory],
   );
+  const attemptsByQuestion = useMemo(() => {
+    const grouped = new Map<number, AnswerAttempt[]>();
+    attemptHistory
+      .slice()
+      .sort((left, right) => {
+        const createdDiff = new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+        return createdDiff || left.id - right.id;
+      })
+      .forEach((attempt) => {
+        const current = grouped.get(attempt.questionNumber) ?? [];
+        current.push(attempt);
+        grouped.set(attempt.questionNumber, current);
+      });
+    return grouped;
+  }, [attemptHistory]);
   const wrongAttemptsByQuestion = useMemo(() => {
     const grouped = new Map<number, AnswerAttempt[]>();
     attemptHistory
@@ -438,6 +453,10 @@ export default function GradingPage() {
       });
     return grouped;
   }, [attemptHistory]);
+  const currentWorkbookAttempts = useMemo(
+    () => (currentWorkbookItem ? attemptsByQuestion.get(currentWorkbookItem.number) ?? [] : []),
+    [attemptsByQuestion, currentWorkbookItem],
+  );
   const currentWorkbookWrongAttempts = useMemo(
     () => (currentWorkbookItem ? wrongAttemptsByQuestion.get(currentWorkbookItem.number) ?? [] : []),
     [currentWorkbookItem, wrongAttemptsByQuestion],
@@ -446,8 +465,8 @@ export default function GradingPage() {
     () => new Set(currentWorkbookWrongAttempts.map((attempt) => attempt.selectedAnswer)),
     [currentWorkbookWrongAttempts],
   );
-  const currentWorkbookWrongStackLabel = currentWorkbookWrongAttempts
-    .map((attempt) => attempt.selectedAnswer)
+  const currentWorkbookAttemptStackLabel = currentWorkbookAttempts
+    .map((attempt) => `${attempt.selectedAnswer}${attempt.isCorrect ? " O" : " X"}`)
     .join(" -> ");
   const disabledChoiceMap = useMemo(() => {
     const result: Record<number, string[]> = {};
@@ -915,13 +934,13 @@ export default function GradingPage() {
                   />
                 )}
 
-                {currentWorkbookWrongAttempts.length > 0 && (
+                {currentWorkbookAttempts.length > 0 && (
                   <div className="mt-4 border border-[#dfe4dc] bg-[#fbfcfa] p-3">
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0">
-                        <p className="text-[11px] font-black text-[#667067]">이 문제 오답 기록</p>
-                        <p className="mt-1 break-words font-mono text-base font-black text-[#a8201a]">
-                          {currentWorkbookWrongStackLabel}
+                        <p className="text-[11px] font-black text-[#667067]">이 문제 시도 기록</p>
+                        <p className="mt-1 break-words font-mono text-base font-black text-[#214832]">
+                          {currentWorkbookAttemptStackLabel}
                         </p>
                       </div>
                       <button
