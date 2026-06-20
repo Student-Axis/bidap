@@ -35,26 +35,26 @@ function getStatus(sheet: UserSheet) {
   const total = sheet.answers.length;
   const userAnswers = sheet.userAnswers ?? {};
   const answered = Object.values(userAnswers).filter((value) => String(value ?? "").trim() !== "").length;
-  const correct = sheet.answers.filter((answer) => {
-    const selected = String(userAnswers[answer.number] ?? userAnswers[String(answer.number)] ?? "").trim();
-    return selected !== "" && selected === answer.answer.trim();
-  }).length;
+  const hasResult = Boolean(sheet.isGraded);
+  const correct = hasResult
+    ? sheet.answers.filter((answer) => {
+        const selected = String(userAnswers[answer.number] ?? userAnswers[String(answer.number)] ?? "").trim();
+        return selected !== "" && selected === answer.answer.trim();
+      }).length
+    : 0;
   const wrong = Math.max(0, answered - correct);
   const rate = total > 0 ? Math.round((answered / total) * 100) : 0;
-  const correctRate = answered > 0 ? Math.round((correct / answered) * 100) : 0;
-  const wrongRate = answered > 0 ? Math.round((wrong / answered) * 100) : 0;
-  const correctBarRate = total > 0 ? Math.round((correct / total) * 100) : 0;
-  const wrongBarRate = total > 0 ? Math.round((wrong / total) * 100) : 0;
-  const base = { answered, correct, wrong, total, rate, correctRate, wrongRate, correctBarRate, wrongBarRate };
+  const correctRate = hasResult && answered > 0 ? Math.round((correct / answered) * 100) : 0;
+  const wrongRate = hasResult && answered > 0 ? Math.round((wrong / answered) * 100) : 0;
+  const correctBarRate = hasResult && total > 0 ? Math.round((correct / total) * 100) : 0;
+  const wrongBarRate = hasResult && total > 0 ? Math.round((wrong / total) * 100) : 0;
+  const base = { answered, correct, wrong, total, rate, correctRate, wrongRate, correctBarRate, wrongBarRate, hasResult };
 
-  if (total > 0 && answered >= total) {
-    return { key: "done" as const, label: "완료", ...base, rate: 100 };
-  }
-  if (sheet.isGraded) {
-    return { key: "done" as const, label: "완료", ...base, rate: 100 };
-  }
-  if (wrong > 0) {
+  if (hasResult && wrong > 0) {
     return { key: "wrong" as const, label: "오답 남음", ...base };
+  }
+  if (hasResult) {
+    return { key: "done" as const, label: "완료", ...base, rate: 100 };
   }
   if (answered > 0) {
     return { key: "active" as const, label: "진행중", ...base };
@@ -320,16 +320,29 @@ export default function ProgressPage() {
                   {isExpanded && (
                     <div className="mt-3.5 border-t border-[#eef1ee] pt-3.5">
                       <p className="truncate text-xs font-medium text-[#8a948b]">
-                        {sheet.pageLabel || "과목 미입력"} · {status.answered}/{status.total}문항 · 정답 {status.correct} · 오답 {status.wrong}
+                        {sheet.pageLabel || "과목 미입력"} · {status.answered}/{status.total}문항
+                        {status.hasResult ? ` · 정답 ${status.correct} · 오답 ${status.wrong}` : " · 채점 전"}
                       </p>
                       <div className="mt-3 grid grid-cols-[minmax(0,1fr)_90px] items-center gap-2">
                         <div className="flex h-2 overflow-hidden rounded-full bg-[#e5e9e2]">
-                          <div className="h-full bg-[#214832]" style={{ width: `${status.correctBarRate}%` }} />
-                          <div className="h-full bg-[#c24132]" style={{ width: `${status.wrongBarRate}%` }} />
+                          {status.hasResult ? (
+                            <>
+                              <div className="h-full bg-[#214832]" style={{ width: `${status.correctBarRate}%` }} />
+                              <div className="h-full bg-[#c24132]" style={{ width: `${status.wrongBarRate}%` }} />
+                            </>
+                          ) : (
+                            <div className="h-full bg-[#214832]" style={{ width: `${status.rate}%` }} />
+                          )}
                         </div>
                         <div className="text-right leading-none">
-                          <p className="text-[11px] font-bold text-[#214832]">정답률 {status.correctRate}%</p>
-                          <p className="mt-1 text-[11px] font-bold text-[#c24132]">오답률 {status.wrongRate}%</p>
+                          {status.hasResult ? (
+                            <>
+                              <p className="text-[11px] font-bold text-[#214832]">정답률 {status.correctRate}%</p>
+                              <p className="mt-1 text-[11px] font-bold text-[#c24132]">오답률 {status.wrongRate}%</p>
+                            </>
+                          ) : (
+                            <p className="text-[11px] font-bold text-[#214832]">진행률 {status.rate}%</p>
+                          )}
                         </div>
                       </div>
                     </div>

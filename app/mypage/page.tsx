@@ -36,14 +36,17 @@ function getSheetStatus(sheet: UserSheet) {
   const total = sheet.answers.length;
   const userAnswers = sheet.userAnswers ?? {};
   const answered = Object.values(userAnswers).filter((value) => String(value ?? "").trim() !== "").length;
-  const correct = sheet.answers.filter((answer) => {
-    const selected = String(userAnswers[answer.number] ?? userAnswers[String(answer.number)] ?? "").trim();
-    return selected !== "" && selected === answer.answer.trim();
-  }).length;
+  const hasResult = Boolean(sheet.isGraded);
+  const correct = hasResult
+    ? sheet.answers.filter((answer) => {
+        const selected = String(userAnswers[answer.number] ?? userAnswers[String(answer.number)] ?? "").trim();
+        return selected !== "" && selected === answer.answer.trim();
+      }).length
+    : 0;
 
-  if (total > 0 && correct === total) return { answered, correct, total, rate: 100, label: "완료" };
-  if (answered > 0) return { answered, correct, total, rate: total > 0 ? Math.round((answered / total) * 100) : 0, label: "진행중" };
-  return { answered, correct, total, rate: 0, label: "대기" };
+  if (hasResult) return { answered, correct, total, rate: 100, label: "완료", hasResult };
+  if (answered > 0) return { answered, correct, total, rate: total > 0 ? Math.round((answered / total) * 100) : 0, label: "진행중", hasResult };
+  return { answered, correct, total, rate: 0, label: "대기", hasResult };
 }
 
 export default function MyPage() {
@@ -218,7 +221,8 @@ export default function MyPage() {
                           </span>
                         </div>
                         <p className="mt-1 truncate text-xs font-semibold text-[#667067]">
-                          {sheet.pageLabel || "과목 미입력"} · {status.answered}/{status.total}문항 · 정답 {status.correct}
+                          {sheet.pageLabel || "과목 미입력"} · {status.answered}/{status.total}문항
+                          {status.hasResult ? ` · 정답 ${status.correct}` : " · 채점 전"}
                         </p>
                       </div>
                       <span className="shrink-0 border border-[#dfe4dc] bg-[#fbfcfa] px-2 py-1 text-[11px] font-black text-[#214832]">

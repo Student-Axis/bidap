@@ -21,6 +21,8 @@ import {
 } from "@/app/actions";
 
 const SHEET_CACHE_PREFIX = "bidap:sheets:";
+const DASHBOARD_SERVER_ERROR_MESSAGE =
+  "서버 데이터를 불러오지 못했습니다. 배포 환경변수와 데이터베이스 연결을 확인한 뒤 다시 시도해 주세요.";
 
 type ExtractedAnswer = {
   number: number;
@@ -80,6 +82,7 @@ function getAnsweredCount(sheet: ScanResult) {
 }
 
 function getCorrectCount(sheet: ScanResult) {
+  if (!sheet.isGraded) return 0;
   const answers = sheet.userAnswers ?? {};
   return sheet.answers.filter((item) => {
     const userAnswer = String(answers[item.number] ?? "").trim();
@@ -90,17 +93,11 @@ function getCorrectCount(sheet: ScanResult) {
 function getBucket(sheet: ScanResult): SheetBucket {
   const answeredCount = getAnsweredCount(sheet);
   const correctCount = getCorrectCount(sheet);
-  const totalCount = sheet.answers.length;
 
-  if (totalCount > 0 && answeredCount >= totalCount) {
-    return "done";
-  }
-  if (sheet.isGraded) {
-    return "done";
-  }
-  if (answeredCount > correctCount) {
+  if (sheet.isGraded && answeredCount > correctCount) {
     return "wrong";
   }
+  if (sheet.isGraded) return "done";
   if (answeredCount > 0) {
     return "active";
   }
@@ -126,6 +123,21 @@ function persistSheetCache(userId: string | undefined, sheets: ScanResult[]) {
   window.localStorage.setItem(getSheetCacheKey(userId), JSON.stringify(sheets));
 }
 
+function getDashboardErrorMessage(error: unknown) {
+  if (!(error instanceof Error) || !error.message) {
+    return DASHBOARD_SERVER_ERROR_MESSAGE;
+  }
+
+  if (
+    error.message.includes("Server Components render") ||
+    error.message.includes("digest")
+  ) {
+    return DASHBOARD_SERVER_ERROR_MESSAGE;
+  }
+
+  return error.message;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -134,6 +146,7 @@ export default function DashboardPage() {
   const [sheetGroups, setSheetGroups] = useState<AnswerSheetGroup[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [loadingSheets, setLoadingSheets] = useState(false);
   const [deletingSheetId, setDeletingSheetId] = useState<number | null>(null);
   const [deletingGroupId, setDeletingGroupId] = useState<number | null>(null);
@@ -329,6 +342,7 @@ export default function DashboardPage() {
       setSheetGroups(groups);
       setProfile(data.profile as UserProfile);
       setIsAdmin(Boolean(data.isAdmin));
+      setDashboardError(null);
       setExpandedGroupIds((current) => {
         const groupIds = new Set(groups.map((group) => group.id));
         return current.filter((id) => groupIds.has(id));
@@ -338,6 +352,7 @@ export default function DashboardPage() {
       }
     } catch (error) {
       console.error(error);
+      setDashboardError(getDashboardErrorMessage(error));
       setProfile(null);
       setIsAdmin(false);
     } finally {
@@ -350,6 +365,7 @@ export default function DashboardPage() {
       if (!currentUser) {
         setIsAdmin(false);
         setProfile(null);
+        setDashboardError(null);
         router.push("/login");
       } else {
         setUser(currentUser);
@@ -596,14 +612,18 @@ export default function DashboardPage() {
   const renderSheetRow = (sheet: ScanResult) => {
     const answeredCount = getAnsweredCount(sheet);
     const totalCount = sheet.answers.length;
-    const correctCount = sheet.answers.filter((item) => {
-      const userAnswer = String(sheet.userAnswers?.[item.number] ?? "").trim();
-      return userAnswer !== "" && userAnswer === item.answer.trim();
-    }).length;
-    const wrongCount = Math.max(0, answeredCount - correctCount);
-    const correctBarRate = totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
-    const wrongBarRate = totalCount > 0 ? Math.round((wrongCount / totalCount) * 100) : 0;
-    const accuracyRate = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+    const hasResult = Boolean(sheet.isGraded);
+    const progressRate = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
+    const correctCount = hasResult
+      ? sheet.answers.filter((item) => {
+          const userAnswer = String(sheet.userAnswers?.[item.number] ?? "").trim();
+          return userAnswer !== "" && userAnswer === item.answer.trim();
+        }).length
+      : 0;
+    const wrongCount = hasResult ? Math.max(0, answeredCount - correctCount) : 0;
+    const correctBarRate = hasResult && totalCount > 0 ? Math.round((correctCount / totalCount) * 100) : 0;
+    const wrongBarRate = hasResult && totalCount > 0 ? Math.round((wrongCount / totalCount) * 100) : 0;
+    const accuracyRate = hasResult && answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
     const unitProgress = (() => {
       const units = new Map<string, { name: string; total: number; answered: number; correct: number; wrong: number }>();
 
@@ -620,15 +640,15 @@ export default function DashboardPage() {
         };
         const userAnswer = String(sheet.userAnswers?.[item.number] ?? sheet.userAnswers?.[String(item.number)] ?? "").trim();
         const isAnswered = userAnswer !== "";
-        const isCorrect = isAnswered && userAnswer === item.answer.trim();
+        const isCorrect = hasResult && isAnswered && userAnswer === item.answer.trim();
 
         current.total += 1;
         if (isAnswered) {
           current.answered += 1;
         }
-        if (isCorrect) {
+        if (hasResult && isCorrect) {
           current.correct += 1;
-        } else if (isAnswered) {
+        } else if (hasResult && isAnswered) {
           current.wrong += 1;
         }
         units.set(key, current);
@@ -730,15 +750,30 @@ export default function DashboardPage() {
 
         <div className="mt-2.5 grid w-full grid-cols-[minmax(0,1fr)_56px] items-center gap-2 sm:mt-3 sm:grid-cols-[minmax(0,1fr)_86px]">
           <div className="flex h-2 overflow-hidden bg-[#e5e9e2]">
-            <div className="h-full bg-[#214832]" style={{ width: `${correctBarRate}%` }} />
-            <div className="h-full bg-[#c24132]" style={{ width: `${wrongBarRate}%` }} />
+            {hasResult ? (
+              <>
+                <div className="h-full bg-[#214832]" style={{ width: `${correctBarRate}%` }} />
+                <div className="h-full bg-[#c24132]" style={{ width: `${wrongBarRate}%` }} />
+              </>
+            ) : (
+              <div className="h-full bg-[#214832]" style={{ width: `${progressRate}%` }} />
+            )}
           </div>
           <div className="text-right leading-none">
-            <p className="text-sm font-black text-[#214832] sm:text-xs">
-              <span className="hidden sm:inline">정답률 </span>
-              {accuracyRate}%
-            </p>
-            <p className="mt-1 text-[11px] font-black text-[#c24132]">오답 {wrongCount}</p>
+            {hasResult ? (
+              <>
+                <p className="text-sm font-black text-[#214832] sm:text-xs">
+                  <span className="hidden sm:inline">정답률 </span>
+                  {accuracyRate}%
+                </p>
+                <p className="mt-1 text-[11px] font-black text-[#c24132]">오답 {wrongCount}</p>
+              </>
+            ) : (
+              <p className="text-sm font-black text-[#214832] sm:text-xs">
+                <span className="hidden sm:inline">진행률 </span>
+                {progressRate}%
+              </p>
+            )}
           </div>
         </div>
 
@@ -748,6 +783,7 @@ export default function DashboardPage() {
               const unitCorrectRate = unit.total > 0 ? Math.round((unit.correct / unit.total) * 100) : 0;
               const unitWrongRate = unit.total > 0 ? Math.round((unit.wrong / unit.total) * 100) : 0;
               const unitAccuracyRate = unit.answered > 0 ? Math.round((unit.correct / unit.answered) * 100) : 0;
+              const unitProgressRate = unit.total > 0 ? Math.round((unit.answered / unit.total) * 100) : 0;
 
               return (
                 <div
@@ -763,13 +799,21 @@ export default function DashboardPage() {
                       </span>
                     </div>
                     <div className="mt-1 flex h-2 overflow-hidden rounded-full bg-[#e5e9e2]">
-                      <div className="h-full bg-[#214832]" style={{ width: `${unitCorrectRate}%` }} />
-                      <div className="h-full bg-[#c24132]" style={{ width: `${unitWrongRate}%` }} />
+                      {hasResult ? (
+                        <>
+                          <div className="h-full bg-[#214832]" style={{ width: `${unitCorrectRate}%` }} />
+                          <div className="h-full bg-[#c24132]" style={{ width: `${unitWrongRate}%` }} />
+                        </>
+                      ) : (
+                        <div className="h-full bg-[#214832]" style={{ width: `${unitProgressRate}%` }} />
+                      )}
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-[12px] font-black text-[#214832]">{unitAccuracyRate}%</p>
-                    {unit.wrong > 0 && <p className="text-[10px] font-black text-[#c24132]">오답 {unit.wrong}</p>}
+                    <p className="text-[12px] font-black text-[#214832]">
+                      {hasResult ? `${unitAccuracyRate}%` : `${unitProgressRate}%`}
+                    </p>
+                    {hasResult && unit.wrong > 0 && <p className="text-[10px] font-black text-[#c24132]">오답 {unit.wrong}</p>}
                   </div>
                 </div>
               );
@@ -948,6 +992,22 @@ export default function DashboardPage() {
       </header>
 
       <section className="mx-auto max-w-[1400px] px-0 py-3 sm:px-7 sm:py-6">
+        {dashboardError && (
+          <div className="mx-3 mb-3 border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold leading-6 text-red-700 sm:mx-0">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <span>{dashboardError}</span>
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => void refreshDashboardQuietly(user, true)}
+                  className="h-10 border border-red-300 bg-white px-3 text-xs font-black text-red-700 transition hover:bg-red-100"
+                >
+                  다시 시도
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="lg:flex lg:items-start lg:gap-7">
 
           {/* 데스크톱 좌측 사이드바 */}

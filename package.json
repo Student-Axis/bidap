@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/validate-env.mjs && next build",
     "deploy": "node scripts/deploy.mjs",
     "version:bump": "node scripts/bump-version.mjs",
     "start": "next start",

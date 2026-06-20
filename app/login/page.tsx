@@ -7,6 +7,7 @@ import {
   googleProvider, 
   signInWithPopup,
   signInAnonymously,
+  signOut,
 } from "@/lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { syncUserSession } from "@/app/actions";
@@ -15,17 +16,21 @@ import BidapLoading from "@/components/BidapLoading";
 export default function LoginPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
         try {
+          setAuthError(null);
           // 1. Neon DB "users" 테이블 세션 동기화 선행 진행
           await syncUserSession(currentUser.uid, currentUser.email);
           // 2. 로그인 완료 시 대시보드(기본 홈 /)로 강제 복귀시킵니다.
           router.push("/");
         } catch (e) {
           console.error("인증 처리 동기화 실패:", e);
+          setAuthError("로그인은 되었지만 서버 세션을 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+          await signOut(auth).catch((error) => console.error("세션 정리 실패:", error));
           setLoading(false);
         }
       } else {
@@ -37,15 +42,21 @@ export default function LoginPage() {
 
   const handleGoogleLogin = async () => {
     try {
+      setAuthError(null);
       await signInWithPopup(auth, googleProvider);
     } catch (e) {
       console.error(e);
-      alert("구글 로그인 진행 중 오류가 발생했습니다.");
+      const message =
+        e instanceof Error && e.message.includes("auth/popup-blocked")
+          ? "팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 시도해 주세요."
+          : "구글 로그인 진행 중 오류가 발생했습니다.";
+      alert(message);
     }
   };
 
   const handleAnonymousLogin = async () => {
     try {
+      setAuthError(null);
       await signInAnonymously(auth);
     } catch (e) {
       console.error(e);
@@ -77,6 +88,11 @@ export default function LoginPage() {
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4">
         <div className="bg-white py-8 px-6 border border-[#cfd7cc] shadow-xs sm:px-10">
           <div className="space-y-4">
+            {authError && (
+              <div className="border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold leading-6 text-red-700">
+                {authError}
+              </div>
+            )}
             <button
               onClick={handleGoogleLogin}
               className="w-full flex h-12 items-center justify-center gap-3 bg-[#17201b] hover:bg-[#29372f] text-white font-bold text-sm transition cursor-pointer"

@@ -339,26 +339,42 @@ export default function GradingPage() {
   );
 
   const workbookStats = useMemo(() => {
-    let solved = 0;
-    let correct = 0;
+    let entered = 0;
+    const attemptedNumbers = new Set<number>();
+    const solvedNumbers = new Set<number>();
+
+    attemptHistory.forEach((attempt) => {
+      attemptedNumbers.add(attempt.questionNumber);
+      if (attempt.isCorrect) {
+        solvedNumbers.add(attempt.questionNumber);
+      }
+    });
 
     answersList.forEach((item) => {
-      const value = (userAnswers[item.number] ?? "").trim();
+      const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
+      const submitted = Boolean(workbookSubmitted[item.number] ?? workbookSubmitted[String(item.number)]);
+
       if (value !== "") {
-        solved += 1;
+        entered += 1;
       }
-      if (value !== "" && value === item.answer.trim()) {
-        correct += 1;
+
+      if (submitted) {
+        attemptedNumbers.add(item.number);
+      }
+
+      if (submitted && value !== "" && value === item.answer.trim()) {
+        solvedNumbers.add(item.number);
       }
     });
 
     return {
-      solved,
-      correct,
-      remaining: Math.max(0, answersList.length - correct),
-      complete: answersList.length > 0 && correct === answersList.length,
+      entered,
+      attempted: attemptedNumbers.size,
+      remaining: Math.max(0, answersList.length - entered),
+      total: answersList.length,
+      complete: answersList.length > 0 && solvedNumbers.size === answersList.length,
     };
-  }, [answersList, userAnswers]);
+  }, [answersList, attemptHistory, userAnswers, workbookSubmitted]);
 
   const scoreSummary = useMemo(() => {
     let totalScore = 0;
@@ -418,10 +434,6 @@ export default function GradingPage() {
   const currentWorkbookLocked = currentWorkbookItem
     ? isWorkbookQuestionLocked(currentWorkbookItem.number)
     : false;
-  const wrongAttemptCount = useMemo(
-    () => attemptHistory.filter((attempt) => !attempt.isCorrect).length,
-    [attemptHistory],
-  );
   const attemptsByQuestion = useMemo(() => {
     const grouped = new Map<number, AnswerAttempt[]>();
     attemptHistory
@@ -484,8 +496,8 @@ export default function GradingPage() {
     submitted: Record<string | number, boolean>,
   ) => {
     const value = String(answers[item.number] ?? answers[String(item.number)] ?? "").trim();
-    if (value !== "" && value === item.answer.trim()) return true;
-    if (Boolean(submitted[item.number]) && value !== "" && value === item.answer.trim()) return true;
+    const wasSubmitted = Boolean(submitted[item.number] ?? submitted[String(item.number)]);
+    if (wasSubmitted && value !== "" && value === item.answer.trim()) return true;
 
     return attemptHistory.some(
       (attempt) =>
@@ -1032,27 +1044,27 @@ export default function GradingPage() {
             <h3 className="text-sm font-black text-[#101612]">문제집 진행</h3>
             <div className="mt-4 grid grid-cols-3 gap-2 text-center">
               <div className="border border-[#dfe4dc] bg-[#f8fafc] p-3">
-                <p className="text-lg font-black">{workbookStats.solved}</p>
+                <p className="text-lg font-black">{workbookStats.entered}</p>
                 <p className="mt-1 text-[10px] font-bold text-[#667067]">입력</p>
               </div>
               <div className="border border-[#dfe4dc] bg-[#f8fafc] p-3">
-                <p className="text-lg font-black text-emerald-700">{workbookStats.correct}</p>
-                <p className="mt-1 text-[10px] font-bold text-[#667067]">맞춤</p>
+                <p className="text-lg font-black text-[#214832]">{workbookStats.attempted}</p>
+                <p className="mt-1 text-[10px] font-bold text-[#667067]">채점</p>
               </div>
               <div className="border border-[#dfe4dc] bg-[#f8fafc] p-3">
-                <p className="text-lg font-black text-rose-600">{workbookStats.remaining}</p>
-                <p className="mt-1 text-[10px] font-bold text-[#667067]">남음</p>
+                <p className="text-lg font-black text-[#566158]">{workbookStats.remaining}</p>
+                <p className="mt-1 text-[10px] font-bold text-[#667067]">미입력</p>
               </div>
             </div>
 
-            <div className="mt-3 border border-[#f1d2cf] bg-[#fff8f7] px-3 py-2 text-xs font-black text-[#a8201a]">
-              오답 기록 {wrongAttemptCount}개
+            <div className="mt-3 border border-[#dfe4dc] bg-[#fbfcfa] px-3 py-2 text-xs font-black text-[#566158]">
+              전체 문항 {workbookStats.total}개 · 시도 기록 {attemptHistory.length}개
             </div>
             <div className="mt-5 grid grid-cols-6 gap-1.5 min-[420px]:grid-cols-8">
               {answersList.map((item, index) => {
-                const value = (userAnswers[item.number] ?? "").trim();
+                const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
                 const submitted = workbookSubmitted[item.number] ?? false;
-                const correct = value !== "" && value === item.answer.trim();
+                const attempted = submitted || attemptsByQuestion.has(item.number);
                 return (
                   <button
                     key={item.number}
@@ -1063,10 +1075,8 @@ export default function GradingPage() {
                         ? "ring-2 ring-[#214832] ring-offset-1"
                         : ""
                     } ${
-                      submitted
-                        ? correct
-                          ? "bg-emerald-600 border-emerald-600 text-white"
-                          : "bg-rose-500 border-rose-500 text-white"
+                      attempted
+                        ? "bg-[#214832] border-[#214832] text-white"
                         : value
                           ? "bg-slate-700 border-slate-700 text-white"
                           : "bg-[#f8fafc] border-[#cbd5e1] text-[#566158]"
