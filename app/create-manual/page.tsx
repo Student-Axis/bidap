@@ -7,6 +7,7 @@ import { onAuthStateChanged, User } from "firebase/auth";
 import { saveAnswerSheet } from "@/app/actions";
 import BidapLoading from "@/components/BidapLoading";
 import OmrLayout from "@/components/OmrLayout";
+import { getDeveloperMode } from "@/lib/app-settings";
 
 type ExtractedAnswer = {
   number: number;
@@ -417,8 +418,13 @@ export default function CreateManualPage() {
   const [unitNames, setUnitNames] = useState<string[]>(["1단원"]);
   const [jsonPasteText, setJsonPasteText] = useState("");
   const [jsonPasteError, setJsonPasteError] = useState("");
+  const [developerMode, setDeveloperMode] = useState(false);
 
   useEffect(() => {
+    const settingsTimer = window.setTimeout(() => {
+      setDeveloperMode(getDeveloperMode());
+    }, 0);
+
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       if (!currentUser) {
         router.push("/login");
@@ -427,7 +433,10 @@ export default function CreateManualPage() {
         setLoading(false);
       }
     });
-    return () => unsubscribe();
+    return () => {
+      window.clearTimeout(settingsTimer);
+      unsubscribe();
+    };
   }, [router]);
 
   const handleQuestionCountChange = (count: number) => {
@@ -780,46 +789,48 @@ export default function CreateManualPage() {
         )}
       </div>
 
-      <div className="mb-3 w-full max-w-7xl border border-[#cfd7cc] bg-white p-3 shadow-xs lg:p-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <label className="min-w-0 flex-1">
-            <span className="text-xs font-black text-[#566158]">JSON 붙여넣기</span>
-            <textarea
-              value={jsonPasteText}
-              onChange={(event) => {
-                setJsonPasteText(event.target.value);
-                if (jsonPasteError) setJsonPasteError("");
-              }}
-              rows={3}
-              spellCheck={false}
-              placeholder='{"title":"교재명","subject":"수학","answers":[{"number":1,"answer":"5"},{"number":2,"answer":"12","kind":"short"}]}'
-              className="mt-2 min-h-24 w-full resize-y rounded-xl border border-[#cfd7cc] bg-[#fbfcfa] px-3 py-2 font-mono text-sm font-semibold text-[#111827] placeholder:text-[#9ca3af] focus:border-[#214832] focus:outline-hidden sm:min-h-20"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-2 sm:w-56 sm:grid-cols-1">
-            <button
-              type="button"
-              onClick={handleApplyJsonPaste}
-              className="h-11 rounded-xl border border-[#214832] bg-[#214832] px-4 text-sm font-black text-white transition hover:bg-[#2f5f43]"
-            >
-              JSON 적용
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setJsonPasteText("");
-                setJsonPasteError("");
-              }}
-              className="h-11 rounded-xl border border-[#cfd7cc] bg-[#f8fafc] px-4 text-sm font-black text-[#214832] transition hover:bg-white"
-            >
-              비우기
-            </button>
+      {developerMode && (
+        <div className="mb-3 w-full max-w-7xl border border-[#cfd7cc] bg-white p-3 shadow-xs lg:p-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <label className="min-w-0 flex-1">
+              <span className="text-xs font-black text-[#566158]">JSON 붙여넣기</span>
+              <textarea
+                value={jsonPasteText}
+                onChange={(event) => {
+                  setJsonPasteText(event.target.value);
+                  if (jsonPasteError) setJsonPasteError("");
+                }}
+                rows={3}
+                spellCheck={false}
+                placeholder='{"title":"교재명","subject":"수학","answers":[{"number":1,"answer":"5"},{"number":2,"answer":"12","kind":"short"}]}'
+                className="mt-2 min-h-24 w-full resize-y rounded-xl border border-[#cfd7cc] bg-[#fbfcfa] px-3 py-2 font-mono text-sm font-semibold text-[#111827] placeholder:text-[#9ca3af] focus:border-[#214832] focus:outline-hidden sm:min-h-20"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2 sm:w-56 sm:grid-cols-1">
+              <button
+                type="button"
+                onClick={handleApplyJsonPaste}
+                className="h-11 rounded-xl border border-[#214832] bg-[#214832] px-4 text-sm font-black text-white transition hover:bg-[#2f5f43]"
+              >
+                JSON 적용
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setJsonPasteText("");
+                  setJsonPasteError("");
+                }}
+                className="h-11 rounded-xl border border-[#cfd7cc] bg-[#f8fafc] px-4 text-sm font-black text-[#214832] transition hover:bg-white"
+              >
+                비우기
+              </button>
+            </div>
           </div>
+          {jsonPasteError && (
+            <p className="mt-2 text-xs font-black text-[#a12a1f]">{jsonPasteError}</p>
+          )}
         </div>
-        {jsonPasteError && (
-          <p className="mt-2 text-xs font-black text-[#a12a1f]">{jsonPasteError}</p>
-        )}
-      </div>
+      )}
 
       <OmrLayout
         mode="create"

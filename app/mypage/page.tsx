@@ -6,6 +6,7 @@ import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { getUserProfile, getUserSheets, updateUserNickname } from "@/app/actions";
 import BidapSkeleton from "@/components/BidapSkeleton";
+import { getDeveloperMode, setDeveloperMode } from "@/lib/app-settings";
 
 type UserProfile = {
   id: string;
@@ -57,6 +58,7 @@ export default function MyPage() {
   const [nickname, setNickname] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [developerMode, setDeveloperModeState] = useState(false);
 
   const loadProfile = useCallback(async (currentUser: User) => {
     setLoading(true);
@@ -75,6 +77,10 @@ export default function MyPage() {
   }, []);
 
   useEffect(() => {
+    const settingsTimer = window.setTimeout(() => {
+      setDeveloperModeState(getDeveloperMode());
+    }, 0);
+
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       if (!currentUser) {
@@ -85,7 +91,10 @@ export default function MyPage() {
       void loadProfile(currentUser);
     });
 
-    return () => unsubscribe();
+    return () => {
+      window.clearTimeout(settingsTimer);
+      unsubscribe();
+    };
   }, [loadProfile, router]);
 
   const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -104,6 +113,11 @@ export default function MyPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleDeveloperModeChange = (enabled: boolean) => {
+    setDeveloperModeState(enabled);
+    setDeveloperMode(enabled);
   };
 
   if (loading) {
@@ -183,6 +197,36 @@ export default function MyPage() {
             </button>
           </div>
         </form>
+
+        <section className="border border-[#cfd7cc] bg-white p-4 shadow-xs sm:p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h2 className="text-base font-black">설정</h2>
+              <p className="mt-1 text-xs font-bold leading-5 text-[#667067]">
+                개발자 모드를 켜면 수동 OMR 만들기에서 JSON 붙여넣기 입력창이 표시됩니다.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={developerMode}
+              onClick={() => handleDeveloperModeChange(!developerMode)}
+              className={`relative h-8 w-14 shrink-0 rounded-full border transition ${
+                developerMode ? "border-[#214832] bg-[#214832]" : "border-[#cfd7cc] bg-[#e5e9e2]"
+              }`}
+            >
+              <span
+                className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow-sm transition ${
+                  developerMode ? "left-7" : "left-1"
+                }`}
+              />
+              <span className="sr-only">개발자 모드</span>
+            </button>
+          </div>
+          <p className="mt-3 text-xs font-black text-[#214832]">
+            현재 상태: {developerMode ? "켜짐" : "꺼짐"}
+          </p>
+        </section>
 
         <section className="border border-[#cfd7cc] bg-white p-4 shadow-xs sm:p-5">
           <div className="flex items-start justify-between gap-3">
