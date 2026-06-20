@@ -14,6 +14,17 @@ import {
 } from "@/app/actions";
 import BidapLoading from "@/components/BidapLoading";
 import OmrLayout from "@/components/OmrLayout";
+import {
+  addOfflineAttempt,
+  clearOfflineAttempts,
+  findOfflineSheet,
+  getOfflineAttempts,
+  getOfflineProgress,
+  saveOfflineAttempts,
+  saveOfflineProgress,
+  saveOfflineSheets,
+  getOfflineSheets,
+} from "@/lib/offline-store";
 
 type ExtractedAnswer = {
   number: number;
@@ -202,6 +213,7 @@ export default function GradingPage() {
   const [omrFocusSignal, setOmrFocusSignal] = useState(0);
   const [clearingAttemptQuestion, setClearingAttemptQuestion] = useState<number | null>(null);
   const [clearingAllData, setClearingAllData] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
   const autoGradeTimerRef = useRef<number | null>(null);
 
   // OMR 기재용 메타 정보
@@ -211,9 +223,26 @@ export default function GradingPage() {
 
   const fetchSheetWorkspace = useCallback(async (uid: string, sheetId: number) => {
     try {
-      const target = await getAccessibleSheet(uid, sheetId);
+      let target = null as Awaited<ReturnType<typeof getAccessibleSheet>> | ScanResult | null;
+      try {
+        target = await getAccessibleSheet(uid, sheetId);
+        if (target) {
+          const cachedSheets = getOfflineSheets<ScanResult>(uid);
+          const sheet = target as ScanResult;
+          saveOfflineSheets(uid, [
+            sheet,
+            ...cachedSheets.filter((item) => item.id !== sheet.id),
+          ]);
+          setOfflineMode(false);
+        }
+      } catch (error) {
+        console.error(error);
+        target = findOfflineSheet<ScanResult>(uid, sheetId);
+        setOfflineMode(Boolean(target));
+      }
+
       if (!target) {
-        alert("일치하는 정답지 정보가 없습니다.");
+        alert("일치하는 정답지 정보가 없습니다. 오프라인으로 쓰려면 먼저 온라인 상태에서 대시보드를 한 번 열어 주세요.");
         router.push("/");
         return;
       }
@@ -257,8 +286,49 @@ export default function GradingPage() {
           ? sheet.defaultScorePoints
           : buildScorePoints(target.answers as ExtractedAnswer[], detectedPreset);
 
-      const progress = await getUserProgress(uid, sheetId);
-      const attempts = await getAnswerAttemptHistory(uid, sheetId);
+      let progress = getOfflineProgress(uid, sheetId);
+      let attempts = getOfflineAttempts(uid, sheetId) as AnswerAttempt[];
+      try {
+        const serverProgress = await getUserProgress(uid, sheetId);
+        const serverAttempts = await getAnswerAttemptHistory(uid, sheetId);
+        const pendingProgress = progress?.pendingSync ? progress : null;
+        if (pendingProgress) {
+          void saveUserProgress(
+            uid,
+            sheetId,
+            pendingProgress.userAnswers,
+            Boolean(pendingProgress.isGraded),
+            (pendingProgress.scorePoints ?? defaultScorePoints) as Record<number, number>,
+          )
+            .then(() => {
+              saveOfflineProgress(uid, sheetId, {
+                userAnswers: pendingProgress.userAnswers,
+                isGraded: pendingProgress.isGraded,
+                scorePoints: (pendingProgress.scorePoints ?? defaultScorePoints) as Record<string | number, number>,
+                pendingSync: false,
+              });
+            })
+            .catch((error) => {
+              console.error(error);
+              setOfflineMode(true);
+            });
+        } else {
+          progress = serverProgress as typeof progress;
+        }
+        attempts = serverAttempts as AnswerAttempt[];
+        if (serverProgress && !pendingProgress) {
+          saveOfflineProgress(uid, sheetId, {
+            userAnswers: serverProgress.userAnswers ?? {},
+            scorePoints: serverProgress.scorePoints ?? null,
+            isGraded: Boolean(serverProgress.isGraded),
+          });
+        }
+        saveOfflineAttempts(uid, sheetId, attempts);
+        setOfflineMode(false);
+      } catch (error) {
+        console.error(error);
+        setOfflineMode(true);
+      }
       setAttemptHistory(attempts as AnswerAttempt[]);
       if (progress) {
         const nextScorePoints = progress.scorePoints ?? defaultScorePoints;
@@ -316,16 +386,29 @@ export default function GradingPage() {
 
   const syncProgress = async (updated: Record<string | number, string>, forceGraded?: boolean) => {
     if (!user || !activeSheet?.id) return;
+    const nextIsGraded = forceGraded !== undefined ? forceGraded : isGraded;
+    saveOfflineProgress(user.uid, activeSheet.id, {
+      userAnswers: updated,
+      isGraded: nextIsGraded,
+      scorePoints,
+    }, { pendingSync: true });
     try {
       await saveUserProgress(
         user.uid,
         activeSheet.id,
         updated,
-        forceGraded !== undefined ? forceGraded : isGraded,
+        nextIsGraded,
         scorePoints
       );
+      saveOfflineProgress(user.uid, activeSheet.id, {
+        userAnswers: updated,
+        isGraded: nextIsGraded,
+        scorePoints,
+      });
+      setOfflineMode(false);
     } catch (e) {
       console.error(e);
+      setOfflineMode(true);
     }
   };
 
@@ -557,6 +640,13 @@ export default function GradingPage() {
       .filter(({ item, selectedAnswer }) => selectedAnswer !== "" && selectedAnswer !== item.answer.trim());
 
     wrongAnswers.forEach(({ item, selectedAnswer }) => {
+      const offlineAttempt = addOfflineAttempt(user.uid, activeSheet.id as number, {
+        questionNumber: item.number,
+        selectedAnswer,
+        isCorrect: false,
+        mode: studyMode,
+      });
+      setAttemptHistory((prev) => [offlineAttempt as AnswerAttempt, ...prev].slice(0, 300));
       void recordAnswerAttempt({
         userId: user.uid,
         sheetId: activeSheet.id as number,
@@ -565,10 +655,15 @@ export default function GradingPage() {
         mode: studyMode,
       })
         .then((attempt) => {
-          setAttemptHistory((prev) => [attempt as AnswerAttempt, ...prev].slice(0, 300));
+          saveOfflineAttempts(user.uid, activeSheet.id as number, [
+            attempt as AnswerAttempt,
+            ...getOfflineAttempts(user.uid, activeSheet.id as number).filter((item) => item.id !== offlineAttempt.id),
+          ]);
+          setOfflineMode(false);
         })
         .catch((error) => {
           console.error(error);
+          setOfflineMode(true);
         });
     });
   };
@@ -681,6 +776,7 @@ export default function GradingPage() {
 
   const submitWorkbookAnswer = () => {
     if (!currentWorkbookItem || !user || !activeSheet?.id) return;
+    const sheetId = activeSheet.id;
     if (currentWorkbookSubmitted) return;
     if (currentWorkbookLocked) return;
     const submittedAnswer = currentWorkbookValue.trim();
@@ -711,18 +807,30 @@ export default function GradingPage() {
         : value !== "" && value === item.answer.trim();
     });
     void syncProgress(nextAnswers, willComplete);
+    const offlineAttempt = addOfflineAttempt(user.uid, sheetId, {
+      questionNumber: currentWorkbookItem.number,
+      selectedAnswer: submittedAnswer,
+      isCorrect: isCorrectNow,
+      mode: "workbook",
+    });
+    setAttemptHistory((prev) => [offlineAttempt as AnswerAttempt, ...prev].slice(0, 300));
     void recordAnswerAttempt({
       userId: user.uid,
-      sheetId: activeSheet.id,
+      sheetId,
       questionNumber: currentWorkbookItem.number,
       selectedAnswer: submittedAnswer,
       mode: "workbook",
-    })
+      })
       .then((attempt) => {
-        setAttemptHistory((prev) => [attempt as AnswerAttempt, ...prev].slice(0, 300));
+        saveOfflineAttempts(user.uid, sheetId, [
+          attempt as AnswerAttempt,
+          ...getOfflineAttempts(user.uid, sheetId).filter((item) => item.id !== offlineAttempt.id),
+        ]);
+        setOfflineMode(false);
       })
       .catch((error) => {
         console.error(error);
+        setOfflineMode(true);
       });
 
     if (isCorrectNow && workbookIndex < answersList.length - 1) {
@@ -738,17 +846,19 @@ export default function GradingPage() {
   const handleClearAttemptStack = async (questionNumber: number) => {
     if (!user || !activeSheet?.id || clearingAttemptQuestion !== null) return;
     setClearingAttemptQuestion(questionNumber);
+    clearOfflineAttempts(user.uid, activeSheet.id, questionNumber);
+    setAttemptHistory((prev) => prev.filter((attempt) => attempt.questionNumber !== questionNumber));
+    setWorkbookSubmitted((prev) => ({ ...prev, [questionNumber]: false }));
     try {
       await clearAnswerAttemptHistory({
         userId: user.uid,
         sheetId: activeSheet.id,
         questionNumber,
       });
-      setAttemptHistory((prev) => prev.filter((attempt) => attempt.questionNumber !== questionNumber));
-      setWorkbookSubmitted((prev) => ({ ...prev, [questionNumber]: false }));
+      setOfflineMode(false);
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : "오답 기록을 지우지 못했습니다.");
+      setOfflineMode(true);
     } finally {
       setClearingAttemptQuestion(null);
     }
@@ -765,6 +875,12 @@ export default function GradingPage() {
 
     const emptyAnswers = Object.fromEntries(answersList.map((item) => [item.number, ""]));
     setClearingAllData(true);
+    clearOfflineAttempts(user.uid, activeSheet.id);
+    saveOfflineProgress(user.uid, activeSheet.id, {
+      userAnswers: emptyAnswers,
+      isGraded: false,
+      scorePoints,
+    }, { pendingSync: true });
     try {
       clearAutoGradeTimer();
       await Promise.all([
@@ -783,9 +899,23 @@ export default function GradingPage() {
       setOmrRetrySnapshot(createEmptyOmrRetrySnapshot());
       moveToWorkbookIndex(0);
       moveToOmrMobileIndex(0);
+      saveOfflineProgress(user.uid, activeSheet.id, {
+        userAnswers: emptyAnswers,
+        isGraded: false,
+        scorePoints,
+      });
+      setOfflineMode(false);
     } catch (error) {
       console.error(error);
-      alert(error instanceof Error ? error.message : "선택 데이터를 지우지 못했습니다.");
+      setUserAnswers(emptyAnswers);
+      setGradedAnswers({});
+      setIsGraded(false);
+      setWorkbookSubmitted({});
+      setAttemptHistory([]);
+      setOmrRetrySnapshot(createEmptyOmrRetrySnapshot());
+      moveToWorkbookIndex(0);
+      moveToOmrMobileIndex(0);
+      setOfflineMode(true);
     } finally {
       setClearingAllData(false);
     }
@@ -816,6 +946,11 @@ export default function GradingPage() {
 
   return (
     <main className="min-h-screen bg-[#f1f2ec] p-3 lg:p-8 flex flex-col items-center">
+      {offlineMode && (
+        <div className="mb-3 w-full max-w-7xl border border-[#bdd8c2] bg-[#eef6e9] px-4 py-3 text-sm font-bold leading-6 text-[#214832]">
+          오프라인 저장본으로 풀이 중입니다. 입력한 답과 진행률은 이 기기에 먼저 저장됩니다.
+        </div>
+      )}
       {/* 상단 가이드 제어 바 */}
       <div className="w-full max-w-7xl mb-3 bg-white border border-[#cfd7cc] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs lg:p-4">
         <div className="w-full min-w-0 sm:w-auto">

@@ -7,6 +7,15 @@ import { onAuthStateChanged, User } from "firebase/auth";
 import { Loader2, Pencil, QrCode, Share2, Trash2, Unlink, X } from "lucide-react";
 import BidapSkeleton from "@/components/BidapSkeleton";
 import {
+  deleteOfflineSheet,
+  getOfflineGroups,
+  getOfflineProfile,
+  getOfflineSheets,
+  saveOfflineGroups,
+  saveOfflineProfile,
+  saveOfflineSheets,
+} from "@/lib/offline-store";
+import {
   getDashboardBootstrap,
   getUserSheets,
   getUserSheetGroups,
@@ -121,6 +130,7 @@ function getSheetCacheKey(userId: string) {
 function persistSheetCache(userId: string | undefined, sheets: ScanResult[]) {
   if (!userId || typeof window === "undefined") return;
   window.localStorage.setItem(getSheetCacheKey(userId), JSON.stringify(sheets));
+  saveOfflineSheets(userId, sheets);
 }
 
 function getDashboardErrorMessage(error: unknown) {
@@ -162,6 +172,7 @@ export default function DashboardPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const groupedSheetIds = useMemo(() => {
     const ids = new Set<number>();
@@ -289,10 +300,11 @@ export default function DashboardPage() {
 
     if (useCache && typeof window !== "undefined") {
       try {
-        const cached = window.localStorage.getItem(getSheetCacheKey(uid));
-        if (cached) {
-          const parsed = JSON.parse(cached) as ScanResult[];
-          setMySheets(parsed);
+        const cachedSheets = getOfflineSheets<ScanResult>(uid);
+        const cachedGroups = getOfflineGroups<AnswerSheetGroup>(uid);
+        if (cachedSheets.length > 0 || cachedGroups.length > 0) {
+          setMySheets(cachedSheets);
+          setSheetGroups(cachedGroups);
           hydratedFromCache = true;
         }
       } catch (error) {
@@ -305,11 +317,17 @@ export default function DashboardPage() {
       const data = await getUserSheets(uid);
       const sheets = data as ScanResult[];
       setMySheets(sheets);
+      setOfflineMode(false);
       if (typeof window !== "undefined") {
-        window.localStorage.setItem(getSheetCacheKey(uid), JSON.stringify(sheets));
+        persistSheetCache(uid, sheets);
       }
     } catch (e) {
       console.error(e);
+      const cachedSheets = getOfflineSheets<ScanResult>(uid);
+      if (cachedSheets.length > 0) {
+        setMySheets(cachedSheets);
+        setOfflineMode(true);
+      }
     } finally {
       setLoadingSheets(false);
     }
@@ -320,6 +338,7 @@ export default function DashboardPage() {
       const data = await getUserSheetGroups(uid);
       const groups = data as AnswerSheetGroup[];
       setSheetGroups(groups);
+      saveOfflineGroups(uid, groups);
       setExpandedGroupIds((current) => {
         const groupIds = new Set(groups.map((group) => group.id));
         return current.filter((id) => groupIds.has(id));
@@ -342,18 +361,32 @@ export default function DashboardPage() {
       setSheetGroups(groups);
       setProfile(data.profile as UserProfile);
       setIsAdmin(Boolean(data.isAdmin));
+      setOfflineMode(false);
       setDashboardError(null);
       setExpandedGroupIds((current) => {
         const groupIds = new Set(groups.map((group) => group.id));
         return current.filter((id) => groupIds.has(id));
       });
       if (typeof window !== "undefined") {
-        window.localStorage.setItem(getSheetCacheKey(currentUser.uid), JSON.stringify(sheets));
+        persistSheetCache(currentUser.uid, sheets);
+        saveOfflineGroups(currentUser.uid, groups);
+        saveOfflineProfile(currentUser.uid, data.profile as UserProfile);
       }
     } catch (error) {
       console.error(error);
-      setDashboardError(getDashboardErrorMessage(error));
-      setProfile(null);
+      const cachedSheets = getOfflineSheets<ScanResult>(currentUser.uid);
+      const cachedGroups = getOfflineGroups<AnswerSheetGroup>(currentUser.uid);
+      const cachedProfile = getOfflineProfile<UserProfile>(currentUser.uid);
+      if (cachedSheets.length > 0 || cachedGroups.length > 0) {
+        setMySheets(cachedSheets);
+        setSheetGroups(cachedGroups);
+        setProfile(cachedProfile);
+        setDashboardError(null);
+        setOfflineMode(true);
+      } else {
+        setDashboardError(getDashboardErrorMessage(error));
+        setProfile(null);
+      }
       setIsAdmin(false);
     } finally {
       setLoadingSheets(false);
@@ -373,9 +406,14 @@ export default function DashboardPage() {
         let hydratedFromCache = false;
         if (typeof window !== "undefined") {
           try {
-            const cached = window.localStorage.getItem(getSheetCacheKey(currentUser.uid));
-            if (cached) {
-              setMySheets(JSON.parse(cached) as ScanResult[]);
+            const cachedSheets = getOfflineSheets<ScanResult>(currentUser.uid);
+            const cachedGroups = getOfflineGroups<AnswerSheetGroup>(currentUser.uid);
+            const cachedProfile = getOfflineProfile<UserProfile>(currentUser.uid);
+            if (cachedSheets.length > 0 || cachedGroups.length > 0) {
+              setMySheets(cachedSheets);
+              setSheetGroups(cachedGroups);
+              setProfile(cachedProfile);
+              setOfflineMode(!navigator.onLine);
               hydratedFromCache = true;
             }
           } catch (error) {
@@ -410,6 +448,7 @@ export default function DashboardPage() {
       setMySheets((prev) => {
         const next = prev.filter((sheet) => sheet.id !== sheetId);
         persistSheetCache(user.uid, next);
+        deleteOfflineSheet(user.uid, sheetId);
         return next;
       });
       setSheetGroups((prev) =>
@@ -992,6 +1031,11 @@ export default function DashboardPage() {
       </header>
 
       <section className="mx-auto max-w-[1400px] px-0 py-3 sm:px-7 sm:py-6">
+        {offlineMode && (
+          <div className="mx-3 mb-3 border border-[#bdd8c2] bg-[#eef6e9] px-4 py-3 text-sm font-bold leading-6 text-[#214832] sm:mx-0">
+            오프라인 저장본으로 보고 있습니다. 답지 풀이는 이 기기에 저장되고, 인터넷이 연결되면 서버와 다시 동기화됩니다.
+          </div>
+        )}
         {dashboardError && (
           <div className="mx-3 mb-3 border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold leading-6 text-red-700 sm:mx-0">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

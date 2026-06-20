@@ -6,6 +6,7 @@ import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { getUserSheets } from "@/app/actions";
 import BidapSkeleton from "@/components/BidapSkeleton";
+import { getOfflineSheets, saveOfflineSheets } from "@/lib/offline-store";
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type StatusFilter = "all" | "active" | "wrong" | "new" | "done";
@@ -71,6 +72,7 @@ export default function ProgressPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
   const [expandedSheetIds, setExpandedSheetIds] = useState<number[]>([]);
+  const [offlineMode, setOfflineMode] = useState(false);
 
   const loadSheets = useCallback(async (currentUser: User, options?: { silent?: boolean }) => {
     const silent = Boolean(options?.silent);
@@ -81,14 +83,23 @@ export default function ProgressPage() {
       const rows = await getUserSheets(currentUser.uid);
       const nextSheets = rows as UserSheet[];
       setSheets(nextSheets);
+      saveOfflineSheets(currentUser.uid, nextSheets);
+      setOfflineMode(false);
       setExpandedSheetIds((current) => {
         const ids = new Set(nextSheets.map((sheet) => sheet.id).filter((id): id is number => id !== undefined));
         return current.filter((id) => ids.has(id));
       });
     } catch (error) {
       console.error(error);
+      const cachedSheets = getOfflineSheets<UserSheet>(currentUser.uid);
+      if (cachedSheets.length > 0) {
+        setSheets(cachedSheets);
+        setOfflineMode(true);
+      }
       if (!silent) {
-        alert(error instanceof Error ? error.message : "현황을 불러오지 못했습니다.");
+        if (cachedSheets.length === 0) {
+          alert(error instanceof Error ? error.message : "현황을 불러오지 못했습니다.");
+        }
       }
     } finally {
       if (!silent) {
@@ -103,6 +114,11 @@ export default function ProgressPage() {
       if (!currentUser) {
         router.push("/login");
         return;
+      }
+      const cachedSheets = getOfflineSheets<UserSheet>(currentUser.uid);
+      if (cachedSheets.length > 0) {
+        setSheets(cachedSheets);
+        setOfflineMode(!navigator.onLine);
       }
       void loadSheets(currentUser);
     });
@@ -181,6 +197,11 @@ export default function ProgressPage() {
       </header>
 
       <section className="mx-auto max-w-[1400px] px-4 pb-10 pt-5 sm:px-8 sm:pt-7">
+        {offlineMode && (
+          <div className="mb-4 rounded-2xl border border-[#bdd8c2] bg-[#eef6e9] px-4 py-3 text-sm font-bold leading-6 text-[#214832]">
+            오프라인 저장본으로 현황을 표시하고 있습니다.
+          </div>
+        )}
         {/* Stat tabs */}
         <div className="mb-5 grid grid-cols-5 gap-2 sm:mb-[26px] sm:gap-3.5">
           {[
