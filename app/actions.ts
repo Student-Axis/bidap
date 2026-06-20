@@ -2034,8 +2034,9 @@ export async function getAdminSummary(adminEmail: string | null) {
 }
 
 export async function getAdminLearningAnalytics(adminEmail: string | null) {
-  await assertAdminEmail(adminEmail);
+  await ensureTables();
   const sql = getDb();
+  const canViewAccuracy = await isAdminEmail(adminEmail);
 
   const [totals, progressRows, recentWrongAttempts] = await Promise.all([
     sql`
@@ -2064,25 +2065,27 @@ export async function getAdminLearningAnalytics(adminEmail: string | null) {
       ORDER BY COALESCE(p.updated_at, s.created_at) DESC
       LIMIT 5000
     `,
-    sql`
-      SELECT
-        a.id,
-        a.sheet_id as "sheetId",
-        s.title as "sheetTitle",
-        s.page_label as "pageLabel",
-        a.question_number as "questionNumber",
-        a.selected_answer as "selectedAnswer",
-        a.correct_answer as "correctAnswer",
-        a.mode,
-        a.created_at as "createdAt",
-        u.email as "userEmail"
-      FROM answer_attempts a
-      JOIN answer_sheets s ON s.id = a.sheet_id
-      LEFT JOIN users u ON u.id = a.user_id
-      WHERE a.is_correct = false
-      ORDER BY a.created_at DESC, a.id DESC
-      LIMIT 100
-    `,
+    canViewAccuracy
+      ? sql`
+          SELECT
+            a.id,
+            a.sheet_id as "sheetId",
+            s.title as "sheetTitle",
+            s.page_label as "pageLabel",
+            a.question_number as "questionNumber",
+            a.selected_answer as "selectedAnswer",
+            a.correct_answer as "correctAnswer",
+            a.mode,
+            a.created_at as "createdAt",
+            u.email as "userEmail"
+          FROM answer_attempts a
+          JOIN answer_sheets s ON s.id = a.sheet_id
+          LEFT JOIN users u ON u.id = a.user_id
+          WHERE a.is_correct = false
+          ORDER BY a.created_at DESC, a.id DESC
+          LIMIT 100
+        `
+      : Promise.resolve([]),
   ]);
 
   type QuestionStat = {
@@ -2100,11 +2103,13 @@ export async function getAdminLearningAnalytics(adminEmail: string | null) {
     pageLabel: string | null;
     purpose: string;
     ownerEmail: string | null;
+    answerCount: number;
     participantCount: number;
     gradedCount: number;
     totalAnswered: number;
     correctCount: number;
     wrongCount: number;
+    progressRate: number;
     answerRate: number;
     topWrongQuestions: Array<{
       questionNumber: number;
@@ -2128,12 +2133,14 @@ export async function getAdminLearningAnalytics(adminEmail: string | null) {
         title: String(row.title ?? ""),
         pageLabel: row.pageLabel ? String(row.pageLabel) : null,
         purpose: String(row.purpose ?? "workbook"),
-        ownerEmail: row.ownerEmail ? String(row.ownerEmail) : null,
+        ownerEmail: canViewAccuracy && row.ownerEmail ? String(row.ownerEmail) : null,
+        answerCount: answers.length,
         participantCount: 0,
         gradedCount: 0,
         totalAnswered: 0,
         correctCount: 0,
         wrongCount: 0,
+        progressRate: 0,
         answerRate: 0,
         topWrongQuestions: [],
         questionMap: new Map(),
@@ -2176,10 +2183,10 @@ export async function getAdminLearningAnalytics(adminEmail: string | null) {
 
       stat.totalAnswered += 1;
       question.total += 1;
-      if (selected === answer.answer.trim()) {
+      if (canViewAccuracy && selected === answer.answer.trim()) {
         stat.correctCount += 1;
         question.correct += 1;
-      } else {
+      } else if (canViewAccuracy) {
         stat.wrongCount += 1;
         question.wrong += 1;
         question.wrongChoices[selected] = (question.wrongChoices[selected] ?? 0) + 1;
@@ -2189,38 +2196,45 @@ export async function getAdminLearningAnalytics(adminEmail: string | null) {
 
   const sheets = Array.from(sheetStats.values())
     .map((stat) => {
-      const answerRate = stat.totalAnswered > 0 ? Math.round((stat.correctCount / stat.totalAnswered) * 100) : 0;
+      const totalRequired = stat.answerCount * stat.participantCount;
+      const progressRate = totalRequired > 0 ? Math.round((stat.totalAnswered / totalRequired) * 100) : 0;
+      const answerRate = canViewAccuracy && stat.totalAnswered > 0 ? Math.round((stat.correctCount / stat.totalAnswered) * 100) : 0;
       return {
         sheetId: stat.sheetId,
         title: stat.title,
         pageLabel: stat.pageLabel,
         purpose: stat.purpose,
         ownerEmail: stat.ownerEmail,
+        answerCount: stat.answerCount,
         participantCount: stat.participantCount,
         gradedCount: stat.gradedCount,
         totalAnswered: stat.totalAnswered,
         correctCount: stat.correctCount,
         wrongCount: stat.wrongCount,
+        progressRate,
         answerRate,
-        topWrongQuestions: Array.from(stat.questionMap.values())
-          .filter((question) => question.wrong > 0)
-          .sort((left, right) => right.wrong - left.wrong || left.questionNumber - right.questionNumber)
-          .slice(0, 6)
-          .map((question) => ({
-            questionNumber: question.questionNumber,
-            correctAnswer: question.correctAnswer,
-            wrong: question.wrong,
-            total: question.total,
-            wrongChoices: Object.entries(question.wrongChoices)
-              .map(([answer, count]) => ({ answer, count }))
-              .sort((left, right) => right.count - left.count || left.answer.localeCompare(right.answer)),
-          })),
+        topWrongQuestions: canViewAccuracy
+          ? Array.from(stat.questionMap.values())
+              .filter((question) => question.wrong > 0)
+              .sort((left, right) => right.wrong - left.wrong || left.questionNumber - right.questionNumber)
+              .slice(0, 6)
+              .map((question) => ({
+                questionNumber: question.questionNumber,
+                correctAnswer: question.correctAnswer,
+                wrong: question.wrong,
+                total: question.total,
+                wrongChoices: Object.entries(question.wrongChoices)
+                  .map(([answer, count]) => ({ answer, count }))
+                  .sort((left, right) => right.count - left.count || left.answer.localeCompare(right.answer)),
+              }))
+          : [],
       };
     })
-    .sort((left, right) => right.totalAnswered - left.totalAnswered || right.wrongCount - left.wrongCount)
+    .sort((left, right) => right.progressRate - left.progressRate || right.totalAnswered - left.totalAnswered)
     .slice(0, 80);
 
   return {
+    canViewAccuracy,
     totals: {
       userCount: Number(totals[0]?.userCount ?? 0),
       sheetCount: Number(totals[0]?.sheetCount ?? 0),

@@ -28,11 +28,13 @@ type SheetStat = {
   pageLabel?: string | null;
   purpose: string;
   ownerEmail?: string | null;
+  answerCount: number;
   participantCount: number;
   gradedCount: number;
   totalAnswered: number;
   correctCount: number;
   wrongCount: number;
+  progressRate: number;
   answerRate: number;
   topWrongQuestions: WrongQuestion[];
 };
@@ -51,6 +53,7 @@ type RecentWrongAttempt = {
 };
 
 type Analytics = {
+  canViewAccuracy: boolean;
   totals: {
     userCount: number;
     sheetCount: number;
@@ -88,11 +91,6 @@ export default function AdminAnalyticsPage() {
     try {
       const status = await getAdminStatus(email ?? null);
       setIsAdmin(status.isAdmin);
-      if (!status.isAdmin) {
-        setAnalytics(null);
-        return;
-      }
-
       const data = await getAdminLearningAnalytics(email ?? null);
       setAnalytics(data as Analytics);
       setExpandedSheetIds([]);
@@ -129,33 +127,15 @@ export default function AdminAnalyticsPage() {
     return <BidapSkeleton variant="stats" rows={6} fullScreen />;
   }
 
-  if (!isAdmin) {
-    return (
-      <main className="min-h-screen bg-[#f7f8f4] px-3 py-3 text-[#17201b] sm:px-5 sm:py-5">
-        <section className="mx-auto max-w-3xl border border-[#cfd7cc] bg-white p-4 sm:p-6">
-          <h1 className="text-lg font-black">관리자 권한 없음</h1>
-          <p className="mt-3 text-sm font-semibold leading-6 text-[#566158]">
-            학습 통계는 admins 테이블에 등록된 관리자만 볼 수 있습니다.
-          </p>
-          <button
-            type="button"
-            onClick={() => router.push("/")}
-            className="mt-5 h-12 w-full border border-[#214832] bg-[#214832] px-4 text-sm font-black text-white sm:w-auto"
-          >
-            대시보드로 이동
-          </button>
-        </section>
-      </main>
-    );
-  }
-
   return (
     <main className="min-h-screen bg-[#f7f8f4] pb-[calc(92px+env(safe-area-inset-bottom))] text-[#17201b] sm:pb-0">
       <header className="border-b border-[#d9ded4] bg-white">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div className="min-w-0">
             <h1 className="text-xl font-black sm:text-lg">학습 통계</h1>
-            <p className="mt-0.5 truncate text-xs font-semibold text-[#667067]">{user?.email}</p>
+            <p className="mt-0.5 truncate text-xs font-semibold text-[#667067]">
+              {isAdmin ? "관리자 분석 모드" : "진행률 공개 모드"} · {user?.email || "익명 사용자"}
+            </p>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
             <button
@@ -167,23 +147,33 @@ export default function AdminAnalyticsPage() {
             </button>
             <button
               type="button"
-              onClick={() => router.push("/admin")}
+              onClick={() => router.push(isAdmin ? "/admin" : "/")}
               className="h-11 border border-[#cfd7cc] bg-white px-3 text-sm font-bold text-[#566158] hover:bg-[#f1f4ef] sm:h-10 sm:text-xs"
             >
-              관리자
+              {isAdmin ? "관리자" : "대시보드"}
             </button>
           </div>
         </div>
       </header>
 
       <section className="mx-auto grid max-w-7xl gap-3 px-3 py-3 sm:px-5 sm:py-4">
+        {!isAdmin && (
+          <section className="border border-[#cfd7cc] bg-[#eef6e9] p-3 text-xs font-bold leading-5 text-[#214832] sm:p-4">
+            진행률은 모든 로그인 사용자가 볼 수 있습니다. 정답률, 오답 문항, 최근 오답 선택은 관리자에게만 표시됩니다.
+          </section>
+        )}
+
         <div className="grid grid-cols-2 gap-2 min-[430px]:grid-cols-3 md:grid-cols-5">
           {[
-            ["사용자", analytics?.totals.userCount ?? 0],
             ["정답지", analytics?.totals.sheetCount ?? 0],
             ["풀이 기록", analytics?.totals.progressCount ?? 0],
-            ["문제집 시도", analytics?.totals.attemptCount ?? 0],
-            ["오답 시도", analytics?.totals.wrongAttemptCount ?? 0],
+            ["전체 응답", analytics?.sheets.reduce((sum, sheet) => sum + sheet.totalAnswered, 0) ?? 0],
+            ...(isAdmin
+              ? [
+                  ["사용자", analytics?.totals.userCount ?? 0],
+                  ["오답 시도", analytics?.totals.wrongAttemptCount ?? 0],
+                ]
+              : [["참여 문제", analytics?.sheets.length ?? 0]]),
           ].map(([label, value]) => (
             <div key={label} className="min-h-24 border border-[#cfd7cc] bg-white p-3 shadow-xs sm:min-h-0 sm:p-4">
               <span className="block text-[11px] font-black text-[#667067]">{label}</span>
@@ -195,9 +185,11 @@ export default function AdminAnalyticsPage() {
         <section className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-base font-black">정답지별 정답률</h2>
+              <h2 className="text-base font-black">{isAdmin ? "정답지별 정답률" : "정답지별 진행률"}</h2>
               <p className="mt-1 text-xs font-semibold leading-5 text-[#667067]">
-                저장된 풀이 기록 기준으로 정답률과 많이 틀린 문항을 계산합니다.
+                {isAdmin
+                  ? "저장된 풀이 기록 기준으로 정답률과 많이 틀린 문항을 계산합니다."
+                  : "저장된 풀이 기록 기준으로 풀이 진행률만 계산합니다."}
               </p>
             </div>
             <span className="shrink-0 border border-[#214832] bg-[#eef6e9] px-2 py-1 text-xs font-black text-[#214832]">
@@ -228,8 +220,10 @@ export default function AdminAnalyticsPage() {
                         </p>
                       </div>
                       <div className="shrink-0 text-right">
-                        <p className="text-xl font-black text-[#214832]">{sheet.answerRate}%</p>
-                        <p className="text-[10px] font-bold text-[#667067]">정답률</p>
+                        <p className="text-xl font-black text-[#214832]">
+                          {isAdmin ? sheet.answerRate : sheet.progressRate}%
+                        </p>
+                        <p className="text-[10px] font-bold text-[#667067]">{isAdmin ? "정답률" : "진행률"}</p>
                       </div>
                     </div>
 
@@ -243,16 +237,23 @@ export default function AdminAnalyticsPage() {
                         <p className="mt-0.5 text-[10px] font-bold text-[#667067]">응답</p>
                       </div>
                       <div className="border border-[#dfe4dc] bg-white p-2">
-                        <p className="text-sm font-black text-emerald-700">{sheet.correctCount}</p>
-                        <p className="mt-0.5 text-[10px] font-bold text-[#667067]">정답</p>
+                        <p className="text-sm font-black text-emerald-700">{isAdmin ? sheet.correctCount : sheet.answerCount}</p>
+                        <p className="mt-0.5 text-[10px] font-bold text-[#667067]">{isAdmin ? "정답" : "문항"}</p>
                       </div>
                       <div className="border border-[#dfe4dc] bg-white p-2">
-                        <p className="text-sm font-black text-rose-600">{sheet.wrongCount}</p>
-                        <p className="mt-0.5 text-[10px] font-bold text-[#667067]">오답</p>
+                        <p className={`text-sm font-black ${isAdmin ? "text-rose-600" : "text-[#214832]"}`}>
+                          {isAdmin ? sheet.wrongCount : sheet.progressRate}%
+                        </p>
+                        <p className="mt-0.5 text-[10px] font-bold text-[#667067]">{isAdmin ? "오답" : "진행"}</p>
                       </div>
                     </div>
 
-                    <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="mt-3 h-2 overflow-hidden bg-[#e5e9e2]">
+                      <div className="h-full bg-[#214832]" style={{ width: `${isAdmin ? sheet.answerRate : sheet.progressRate}%` }} />
+                    </div>
+
+                    {isAdmin && (
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-xs font-bold text-[#667067]">
                         많이 틀린 문항 {sheet.topWrongQuestions.length}개
                       </p>
@@ -263,9 +264,10 @@ export default function AdminAnalyticsPage() {
                       >
                         {isExpanded ? "접기" : "자세히 보기"}
                       </button>
-                    </div>
+                      </div>
+                    )}
 
-                    {isExpanded && (
+                    {isAdmin && isExpanded && (
                       <div className="mt-3 border-t border-[#dfe4dc] pt-3">
                         <p className="text-xs font-black text-[#566158]">많이 틀린 문항</p>
                         {sheet.topWrongQuestions.length === 0 ? (
@@ -297,7 +299,8 @@ export default function AdminAnalyticsPage() {
           </div>
         </section>
 
-        <section className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
+        {isAdmin && (
+          <section className="border border-[#cfd7cc] bg-white p-3 shadow-xs sm:p-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-black">최근 오답 선택</h2>
@@ -334,7 +337,8 @@ export default function AdminAnalyticsPage() {
               ))
             )}
           </div>
-        </section>
+          </section>
+        )}
       </section>
     </main>
   );
