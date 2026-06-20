@@ -42,3 +42,5 @@ next-env.d.ts
 
 
 bidap-service_account.json
+# Local Netlify folder
+.netlify

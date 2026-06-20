@@ -5,7 +5,7 @@ import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
 let ensureTablesPromise: Promise<void> | null = null;
-const SCHEMA_VERSION = "2026-06-14-fast-loading-v1";
+const SCHEMA_VERSION = "2026-06-20-shared-engagements-v1";
 
 type StoredAnswer = {
   number: number;
@@ -756,6 +756,10 @@ async function setupTables() {
 async function ensureTables() {
   if (!ensureTablesPromise) {
     ensureTablesPromise = setupTables().catch((error) => {
+      console.error("[bidap:db] schema setup failed", {
+        name: error instanceof Error ? error.name : "UnknownError",
+        message: error instanceof Error ? error.message : String(error),
+      });
       ensureTablesPromise = null;
       throw error;
     });

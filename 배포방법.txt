@@ -1,5 +1,6 @@
 deploy로 커밋하면 자동 배포됨
 
+
 git checkout deploy
 git pull origin deploy
 
