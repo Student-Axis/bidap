@@ -24,6 +24,7 @@ type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
 type ExamPointMode = "one" | "two" | "three" | "hundred" | "custom";
 type MockMathGrade = "high12" | "high3";
+type ScorePointValue = number | "";
 type JsonPasteResult = {
   title?: string;
   subject?: string;
@@ -173,7 +174,7 @@ function buildUniformScorePoints(answers: ExtractedAnswer[], point: number) {
 function syncExamScorePoints(
   answers: ExtractedAnswer[],
   mode: ExamPointMode,
-  previous: Record<number, number> = {},
+  previous: Record<number, ScorePointValue> = {},
 ) {
   if (mode === "hundred") {
     if (answers.length === 0) return {};
@@ -195,6 +196,18 @@ function syncExamScorePoints(
 
   return Object.fromEntries(
     answers.map((item) => [item.number, previous[item.number] ?? 1]),
+  );
+}
+
+function normalizeScorePoints(
+  answers: ExtractedAnswer[],
+  points: Record<number, ScorePointValue>,
+) {
+  return Object.fromEntries(
+    answers.map((item) => {
+      const point = points[item.number];
+      return [item.number, typeof point === "number" && Number.isFinite(point) ? Math.max(0, point) : 0];
+    }),
   );
 }
 
@@ -396,7 +409,7 @@ export default function CreateManualPage() {
   const [mockSubject, setMockSubject] = useState<MockSubject>("math");
   const [mockMathGrade, setMockMathGrade] = useState<MockMathGrade>("high12");
   const [examPointMode, setExamPointMode] = useState<ExamPointMode>("one");
-  const [examScorePoints, setExamScorePoints] = useState<Record<number, number>>(() =>
+  const [examScorePoints, setExamScorePoints] = useState<Record<number, ScorePointValue>>(() =>
     buildUniformScorePoints(buildManualAnswers(40), 1),
   );
   const [unitMode, setUnitMode] = useState(false);
@@ -507,8 +520,9 @@ export default function CreateManualPage() {
     setExamScorePoints((points) => syncExamScorePoints(manualAnswers, mode, points));
   };
 
-  const updateExamScorePoint = (questionNumber: number, point: number) => {
-    const safePoint = Math.max(0, point);
+  const updateExamScorePoint = (questionNumber: number, point: string) => {
+    const numericPoint = Number(point);
+    const safePoint = point.trim() === "" || !Number.isFinite(numericPoint) ? "" : Math.max(0, numericPoint);
     setExamPointMode("custom");
     setExamScorePoints((prev) => ({ ...prev, [questionNumber]: safePoint }));
   };
@@ -574,7 +588,7 @@ export default function CreateManualPage() {
   }, [manualAnswers]);
 
   const examPerfectScore = useMemo(
-    () => manualAnswers.reduce((total, item) => total + (examScorePoints[item.number] ?? 0), 0),
+    () => manualAnswers.reduce((total, item) => total + Number(examScorePoints[item.number] || 0), 0),
     [examScorePoints, manualAnswers],
   );
 
@@ -618,7 +632,7 @@ export default function CreateManualPage() {
         ].filter(Boolean),
         purpose,
         mockSubject: purpose === "mock" ? mockSubject : undefined,
-        defaultScorePoints: purpose === "exam" ? examScorePoints : undefined,
+        defaultScorePoints: purpose === "exam" ? normalizeScorePoints(manualAnswers, examScorePoints) : undefined,
         userId: user.uid,
       };
 
@@ -749,8 +763,8 @@ export default function CreateManualPage() {
                     <input
                       type="number"
                       min={0}
-                      value={examScorePoints[item.number] ?? 1}
-                      onChange={(event) => updateExamScorePoint(item.number, Number(event.target.value))}
+                      value={examScorePoints[item.number] ?? ""}
+                      onChange={(event) => updateExamScorePoint(item.number, event.target.value)}
                       className="h-9 w-full border border-[#cbd5e1] bg-white text-center text-sm font-black focus:outline-hidden sm:h-7 sm:text-xs"
                       aria-label={`${item.number}번 배점`}
                     />

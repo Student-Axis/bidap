@@ -18,6 +18,7 @@ type ExtractedAnswer = {
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
 type ExamPointMode = "one" | "two" | "three" | "hundred" | "custom";
+type ScorePointValue = number | "";
 
 type ScanResult = {
   id?: number;
@@ -63,7 +64,7 @@ function buildUniformScorePoints(answers: ExtractedAnswer[], point: number) {
 function syncExamScorePoints(
   answers: ExtractedAnswer[],
   mode: ExamPointMode,
-  previous: Record<number, number> = {},
+  previous: Record<number, ScorePointValue> = {},
 ) {
   if (mode === "hundred") {
     if (answers.length === 0) return {};
@@ -88,15 +89,27 @@ function syncExamScorePoints(
   );
 }
 
+function normalizeScorePoints(
+  answers: ExtractedAnswer[],
+  points: Record<number, ScorePointValue>,
+) {
+  return Object.fromEntries(
+    answers.map((item) => {
+      const point = points[item.number];
+      return [item.number, typeof point === "number" && Number.isFinite(point) ? Math.max(0, point) : 0];
+    }),
+  );
+}
+
 function inferExamPointMode(
   answers: ExtractedAnswer[],
-  points: Record<number, number>,
+  points: Record<number, ScorePointValue>,
 ): ExamPointMode {
   const values = answers.map((item) => points[item.number]);
   if (values.length > 0 && values.every((point) => point === 1)) return "one";
   if (values.length > 0 && values.every((point) => point === 2)) return "two";
   if (values.length > 0 && values.every((point) => point === 3)) return "three";
-  if (answers.length > 0 && values.reduce((sum, point) => sum + Number(point ?? 0), 0) === 100) return "hundred";
+  if (answers.length > 0 && values.reduce<number>((sum, point) => sum + Number(point || 0), 0) === 100) return "hundred";
   return "custom";
 }
 
@@ -142,7 +155,7 @@ export default function EditAnswerSheetPage() {
   const [startNumber, setStartNumber] = useState(1);
   const [answers, setAnswers] = useState<ExtractedAnswer[]>([]);
   const [examPointMode, setExamPointMode] = useState<ExamPointMode>("one");
-  const [examScorePoints, setExamScorePoints] = useState<Record<number, number>>({});
+  const [examScorePoints, setExamScorePoints] = useState<Record<number, ScorePointValue>>({});
 
   const loadSheet = useCallback(
     async (uid: string, sheetId: number) => {
@@ -232,14 +245,15 @@ export default function EditAnswerSheetPage() {
     setExamScorePoints((points) => syncExamScorePoints(answers, mode, points));
   };
 
-  const updateExamScorePoint = (questionNumber: number, point: number) => {
-    const safePoint = Math.max(0, point);
+  const updateExamScorePoint = (questionNumber: number, point: string) => {
+    const numericPoint = Number(point);
+    const safePoint = point.trim() === "" || !Number.isFinite(numericPoint) ? "" : Math.max(0, numericPoint);
     setExamPointMode("custom");
     setExamScorePoints((prev) => ({ ...prev, [questionNumber]: safePoint }));
   };
 
   const examPerfectScore = useMemo(
-    () => answers.reduce((total, item) => total + (examScorePoints[item.number] ?? 0), 0),
+    () => answers.reduce((total, item) => total + Number(examScorePoints[item.number] || 0), 0),
     [answers, examScorePoints],
   );
 
@@ -273,7 +287,7 @@ export default function EditAnswerSheetPage() {
         ocrText: sheet.ocrText,
         purpose: sheet.purpose ?? "workbook",
         mockSubject: sheet.mockSubject,
-        defaultScorePoints: (sheet.purpose ?? "workbook") === "exam" ? examScorePoints : sheet.defaultScorePoints,
+        defaultScorePoints: (sheet.purpose ?? "workbook") === "exam" ? normalizeScorePoints(answers, examScorePoints) : sheet.defaultScorePoints,
         userId: user.uid,
       });
       router.push(`/grading/${sheet.id}?mode=mock`);
@@ -371,8 +385,8 @@ export default function EditAnswerSheetPage() {
                   <input
                     type="number"
                     min={0}
-                    value={examScorePoints[item.number] ?? 1}
-                    onChange={(event) => updateExamScorePoint(item.number, Number(event.target.value))}
+                    value={examScorePoints[item.number] ?? ""}
+                    onChange={(event) => updateExamScorePoint(item.number, event.target.value)}
                     className="h-9 w-full border border-[#cbd5e1] bg-white text-center text-sm font-black focus:outline-hidden sm:h-7 sm:text-xs"
                     aria-label={`${item.number}번 배점`}
                   />
