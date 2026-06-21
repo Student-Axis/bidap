@@ -34,6 +34,12 @@ type JsonPasteResult = {
   answers: ExtractedAnswer[];
   scorePoints?: Record<number, number>;
   unitNames?: string[];
+  unitConfigs?: UnitConfig[];
+};
+
+type UnitConfig = {
+  name: string;
+  count: number;
 };
 
 const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string; count: number }> = [
@@ -97,29 +103,90 @@ function stripUnitMetadata(answer: ExtractedAnswer): ExtractedAnswer {
   return rest;
 }
 
+function sumUnitCounts(configs: UnitConfig[]) {
+  return configs.reduce((sum, unit) => sum + Math.max(1, Math.floor(Number(unit.count) || 1)), 0);
+}
+
+function normalizeUnitConfigs(configs: UnitConfig[], totalCount: number) {
+  const safeTotal = Math.max(1, Math.floor(totalCount));
+  const cleanConfigs = configs
+    .map((unit, index) => ({
+      name: unit.name?.trim() || `${index + 1}단원`,
+      count: Math.max(1, Math.floor(Number(unit.count) || 1)),
+    }))
+    .filter((unit) => unit.count > 0);
+
+  if (cleanConfigs.length === 0) {
+    return [{ name: "1단원", count: safeTotal }];
+  }
+
+  let remaining = safeTotal;
+  const nextConfigs: UnitConfig[] = [];
+  for (const [index, unit] of cleanConfigs.entries()) {
+    if (remaining <= 0) break;
+    const count = index === cleanConfigs.length - 1 ? remaining : Math.min(unit.count, remaining);
+    nextConfigs.push({ name: unit.name, count });
+    remaining -= count;
+  }
+
+  if (remaining > 0) {
+    nextConfigs[nextConfigs.length - 1].count += remaining;
+  }
+
+  return nextConfigs;
+}
+
+function buildUnitConfigsFromAnswers(answers: ExtractedAnswer[]) {
+  const configs: UnitConfig[] = [];
+  answers.forEach((answer, index) => {
+    const name = answer.unitName?.trim();
+    if (!name) return;
+
+    const shouldStart = answer.isUnitStart || configs.length === 0 || configs.at(-1)?.name !== name;
+    if (shouldStart) {
+      configs.push({ name, count: 1 });
+      return;
+    }
+
+    configs[configs.length - 1].count += 1;
+    if (answer.unitRowSpan && index === 0) {
+      configs[configs.length - 1].count = Math.max(1, Number(answer.unitRowSpan));
+    }
+  });
+
+  return configs.length > 0 ? configs : [{ name: "1단원", count: Math.max(1, answers.length) }];
+}
+
 function applyUnitMetadata(
   answers: ExtractedAnswer[],
   enabled: boolean,
-  rowCount: number,
-  names: string[],
+  configs: UnitConfig[],
 ) {
   if (!enabled) {
     return answers.map(stripUnitMetadata);
   }
 
-  const safeRowCount = Math.max(1, rowCount);
+  const normalizedConfigs = normalizeUnitConfigs(configs, answers.length);
   return answers.map((answer, index) => {
-    const unitIndex = Math.floor(index / safeRowCount);
-    const unitName = names[unitIndex]?.trim() || `${unitIndex + 1}단원`;
-    const isUnitStart = index % safeRowCount === 0;
-    const remaining = answers.length - index;
+    let cursor = 0;
+    const unitIndex = Math.max(
+      0,
+      normalizedConfigs.findIndex((unit) => {
+        const start = cursor;
+        cursor += unit.count;
+        return index >= start && index < cursor;
+      }),
+    );
+    const unitStartIndex = normalizedConfigs.slice(0, unitIndex).reduce((sum, unit) => sum + unit.count, 0);
+    const unit = normalizedConfigs[unitIndex] ?? normalizedConfigs[0];
+    const isUnitStart = index === unitStartIndex;
 
     return {
       ...answer,
-      unitName,
+      unitName: unit.name,
       unitIndex,
       isUnitStart,
-      unitRowSpan: isUnitStart ? Math.min(safeRowCount, remaining) : undefined,
+      unitRowSpan: isUnitStart ? unit.count : undefined,
     };
   });
 }
@@ -348,23 +415,26 @@ function parsePastedScorePoints(value: unknown) {
 
 function applyPastedUnitMetadata(answers: ExtractedAnswer[]) {
   const unitNames = Array.from(new Set(answers.map((item) => item.unitName?.trim()).filter(Boolean))) as string[];
-  if (unitNames.length === 0) return { answers: answers.map(stripUnitMetadata), unitNames: undefined };
+  if (unitNames.length === 0) return { answers: answers.map(stripUnitMetadata), unitNames: undefined, unitConfigs: undefined };
+
+  const nextAnswers = answers.map((answer, index, list) => {
+    const unitName = answer.unitName?.trim() || unitNames[0];
+    const unitIndex = Math.max(0, unitNames.indexOf(unitName));
+    const isUnitStart = index === 0 || list[index - 1].unitName !== unitName;
+    const rowSpan = list.slice(index).findIndex((item) => item.unitName !== unitName);
+    return {
+      ...answer,
+      unitName,
+      unitIndex,
+      isUnitStart,
+      unitRowSpan: isUnitStart ? (rowSpan === -1 ? list.length - index : rowSpan) : undefined,
+    };
+  });
 
   return {
     unitNames,
-    answers: answers.map((answer, index, list) => {
-      const unitName = answer.unitName?.trim() || unitNames[0];
-      const unitIndex = Math.max(0, unitNames.indexOf(unitName));
-      const isUnitStart = index === 0 || list[index - 1].unitName !== unitName;
-      const rowSpan = list.slice(index).findIndex((item) => item.unitName !== unitName);
-      return {
-        ...answer,
-        unitName,
-        unitIndex,
-        isUnitStart,
-        unitRowSpan: isUnitStart ? (rowSpan === -1 ? list.length - index : rowSpan) : undefined,
-      };
-    }),
+    unitConfigs: buildUnitConfigsFromAnswers(nextAnswers),
+    answers: nextAnswers,
   };
 }
 
@@ -414,8 +484,7 @@ export default function CreateManualPage() {
     buildUniformScorePoints(buildManualAnswers(40), 1),
   );
   const [unitMode, setUnitMode] = useState(false);
-  const [unitRowCount, setUnitRowCount] = useState(5);
-  const [unitNames, setUnitNames] = useState<string[]>(["1단원"]);
+  const [unitConfigs, setUnitConfigs] = useState<UnitConfig[]>([{ name: "1단원", count: 40 }]);
   const [jsonPasteText, setJsonPasteText] = useState("");
   const [jsonPasteError, setJsonPasteError] = useState("");
   const [developerMode, setDeveloperMode] = useState(false);
@@ -445,11 +514,11 @@ export default function CreateManualPage() {
     const ruledAnswers = purpose === "mock"
       ? applyMockSubjectRules(nextAnswers, mockSubject, mockMathGrade)
       : nextAnswers;
-    const nextUnitNames = normalizeUnitNames(unitNames, nextCount, unitRowCount);
-    const nextWithUnits = applyUnitMetadata(ruledAnswers, unitMode, unitRowCount, nextUnitNames);
+    const nextUnitConfigs = normalizeUnitConfigs(unitConfigs, nextCount);
+    const nextWithUnits = applyUnitMetadata(ruledAnswers, unitMode, nextUnitConfigs);
 
     setManualCount(nextCount);
-    setUnitNames(nextUnitNames);
+    setUnitConfigs(nextUnitConfigs);
     setManualAnswers(nextWithUnits);
     if (purpose === "exam") {
       setExamScorePoints((points) => syncExamScorePoints(nextWithUnits, examPointMode, points));
@@ -468,16 +537,15 @@ export default function CreateManualPage() {
   const handleMockSubjectChange = (nextSubject: MockSubject) => {
     setMockSubject(nextSubject);
     const preset = MOCK_SUBJECTS.find((item) => item.value === nextSubject) ?? MOCK_SUBJECTS[1];
-    const nextUnitNames = normalizeUnitNames(unitNames, preset.count, unitRowCount);
+    const nextUnitConfigs = normalizeUnitConfigs(unitConfigs, preset.count);
     setSubject(preset.label);
     setManualCount(preset.count);
-    setUnitNames(nextUnitNames);
+    setUnitConfigs(nextUnitConfigs);
     setManualAnswers((prev) =>
       applyUnitMetadata(
         applyMockSubjectRules(buildManualAnswers(preset.count, prev), nextSubject, mockMathGrade),
         unitMode,
-        unitRowCount,
-        nextUnitNames,
+        nextUnitConfigs,
       ),
     );
   };
@@ -485,43 +553,60 @@ export default function CreateManualPage() {
   const handleMockMathGradeChange = (nextGrade: MockMathGrade) => {
     setMockMathGrade(nextGrade);
     if (purpose === "mock" && mockSubject === "math") {
+      const nextUnitConfigs = normalizeUnitConfigs(unitConfigs, 30);
+      setUnitConfigs(nextUnitConfigs);
       setManualAnswers((prev) =>
         applyUnitMetadata(
           applyMockSubjectRules(buildManualAnswers(30, prev), "math", nextGrade),
           unitMode,
-          unitRowCount,
-          unitNames,
+          nextUnitConfigs,
         ),
       );
     }
   };
 
-  const normalizeUnitNames = (names: string[], questionCount: number, rowCount: number) => {
-    const safeRowCount = Math.max(1, rowCount);
-    const unitCount = Math.max(1, Math.ceil(Math.max(1, questionCount) / safeRowCount));
-    return Array.from({ length: unitCount }, (_, index) => names[index] ?? `${index + 1}단원`);
-  };
-
   const handleUnitModeChange = (enabled: boolean) => {
-    const nextUnitNames = normalizeUnitNames(unitNames, manualCount, unitRowCount);
+    const nextUnitConfigs = enabled
+      ? normalizeUnitConfigs(unitConfigs, manualCount)
+      : unitConfigs;
     setUnitMode(enabled);
-    setUnitNames(nextUnitNames);
-    setManualAnswers((prev) => applyUnitMetadata(prev, enabled, unitRowCount, nextUnitNames));
+    setUnitConfigs(nextUnitConfigs);
+    setManualAnswers((prev) => applyUnitMetadata(prev, enabled, nextUnitConfigs));
   };
 
-  const handleUnitRowCountChange = (rowCount: number) => {
-    const nextRowCount = Math.max(1, rowCount);
-    const nextUnitNames = normalizeUnitNames(unitNames, manualCount, nextRowCount);
-    setUnitRowCount(nextRowCount);
-    setUnitNames(nextUnitNames);
-    setManualAnswers((prev) => applyUnitMetadata(prev, unitMode, nextRowCount, nextUnitNames));
+  const applyUnitConfigs = (configs: UnitConfig[]) => {
+    const nextUnitConfigs = configs.map((unit, index) => ({
+      name: unit.name || `${index + 1}단원`,
+      count: Math.max(1, Math.floor(Number(unit.count) || 1)),
+    }));
+    const nextCount = sumUnitCounts(nextUnitConfigs);
+    const nextAnswers = buildManualAnswers(nextCount, manualAnswers);
+    const ruledAnswers = purpose === "mock"
+      ? applyMockSubjectRules(nextAnswers, mockSubject, mockMathGrade)
+      : nextAnswers;
+    const nextWithUnits = applyUnitMetadata(ruledAnswers, unitMode, nextUnitConfigs);
+
+    setUnitConfigs(nextUnitConfigs);
+    setManualCount(nextCount);
+    setManualAnswers(nextWithUnits);
+    if (purpose === "exam") {
+      setExamScorePoints((points) => syncExamScorePoints(nextWithUnits, examPointMode, points));
+    }
   };
 
-  const handleUnitNameChange = (index: number, name: string) => {
-    const nextUnitNames = normalizeUnitNames(unitNames, manualCount, unitRowCount);
-    nextUnitNames[index] = name;
-    setUnitNames(nextUnitNames);
-    setManualAnswers((prev) => applyUnitMetadata(prev, unitMode, unitRowCount, nextUnitNames));
+  const handleUnitConfigChange = (index: number, config: UnitConfig) => {
+    const nextUnitConfigs = [...unitConfigs];
+    nextUnitConfigs[index] = config;
+    applyUnitConfigs(nextUnitConfigs);
+  };
+
+  const handleAddUnitConfig = () => {
+    applyUnitConfigs([...unitConfigs, { name: `${unitConfigs.length + 1}단원`, count: 1 }]);
+  };
+
+  const handleRemoveUnitConfig = (index: number) => {
+    if (unitConfigs.length <= 1) return;
+    applyUnitConfigs(unitConfigs.filter((_, unitIndex) => unitIndex !== index));
   };
 
   const applyExamPointMode = (mode: ExamPointMode) => {
@@ -550,18 +635,15 @@ export default function CreateManualPage() {
       const nextPurpose = parsed.purpose ?? purpose;
       const nextMockSubject = parsed.mockSubject ?? mockSubject;
       const nextSubject = parsed.subject || MOCK_SUBJECTS.find((item) => item.value === nextMockSubject)?.label || subject;
-      const nextUnitRowCount = hasPastedUnits
-        ? Math.max(1, pastedUnits.answers.find((item) => item.isUnitStart)?.unitRowSpan ?? unitRowCount)
-        : unitRowCount;
-      const nextUnitNames = hasPastedUnits
-        ? pastedUnits.unitNames ?? unitNames
-        : normalizeUnitNames(unitNames, nextCount, nextUnitRowCount);
+      const nextUnitConfigs = hasPastedUnits
+        ? pastedUnits.unitConfigs ?? buildUnitConfigsFromAnswers(pastedUnits.answers)
+        : normalizeUnitConfigs(unitConfigs, nextCount);
       const nextAnswers = nextPurpose === "mock"
         ? applyMockSubjectRules(pastedUnits.answers, nextMockSubject, mockMathGrade)
         : pastedUnits.answers;
       const nextWithUnits = hasPastedUnits
         ? nextAnswers
-        : applyUnitMetadata(nextAnswers, unitMode, nextUnitRowCount, nextUnitNames);
+        : applyUnitMetadata(nextAnswers, unitMode, nextUnitConfigs);
 
       if (parsed.title) setManualTitle(parsed.title);
       if (nextSubject) setSubject(nextSubject);
@@ -569,8 +651,7 @@ export default function CreateManualPage() {
       setMockSubject(nextMockSubject);
       setManualCount(nextCount);
       setUnitMode(hasPastedUnits || unitMode);
-      setUnitRowCount(nextUnitRowCount);
-      setUnitNames(nextUnitNames);
+      setUnitConfigs(nextUnitConfigs);
       setManualAnswers(nextWithUnits);
 
       if (nextPurpose === "exam") {
@@ -637,7 +718,9 @@ export default function CreateManualPage() {
           purpose === "exam"
             ? `시험지 기본 배점: ${EXAM_POINT_MODE_LABELS[examPointMode]} · 총점 ${examPerfectScore}점`
             : "",
-          unitMode ? `단원 구성: ${unitRowCount}문항씩 · ${unitNames.filter((name) => name.trim()).join(", ")}` : "",
+          unitMode
+            ? `단원 구성: ${unitConfigs.map((unit) => `${unit.name || "단원"} ${unit.count}문항`).join(" · ")}`
+            : "",
         ].filter(Boolean),
         purpose,
         mockSubject: purpose === "mock" ? mockSubject : undefined,
@@ -851,10 +934,10 @@ export default function CreateManualPage() {
         }}
         unitMode={unitMode}
         setUnitMode={handleUnitModeChange}
-        unitRowCount={unitRowCount}
-        setUnitRowCount={handleUnitRowCountChange}
-        unitNames={unitNames}
-        setUnitName={handleUnitNameChange}
+        unitConfigs={unitConfigs}
+        setUnitConfig={handleUnitConfigChange}
+        addUnitConfig={handleAddUnitConfig}
+        removeUnitConfig={handleRemoveUnitConfig}
         onAction={handleSaveManualSheet}
         period={period}
         setPeriod={setPeriod}

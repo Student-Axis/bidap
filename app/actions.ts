@@ -1162,9 +1162,7 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
   const sql = getDb();
 
   const ownedSheet = await sql`
-    SELECT
-      id,
-      COALESCE(imported_from_share, false) as "importedFromShare"
+    SELECT id
     FROM answer_sheets
     WHERE id = ${sheetId} AND user_id = ${userId}
     LIMIT 1
@@ -1214,21 +1212,19 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
   `;
 
   await sql`
+    UPDATE answer_sheets
+    SET source_sheet_id = NULL
+    WHERE source_sheet_id = ${sheetId}
+  `;
+
+  await sql`
     DELETE FROM user_progress
     WHERE sheet_id = ${sheetId}
-      AND (
-        user_id = ${userId}
-        OR ${Boolean(!ownedSheet[0].importedFromShare)}
-      )
   `;
 
   await sql`
     DELETE FROM answer_attempts
     WHERE sheet_id = ${sheetId}
-      AND (
-        user_id = ${userId}
-        OR ${Boolean(!ownedSheet[0].importedFromShare)}
-      )
   `;
 
   await sql`

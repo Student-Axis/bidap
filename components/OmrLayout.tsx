@@ -14,6 +14,11 @@ type ExtractedAnswer = {
   isUnitStart?: boolean;
 };
 
+type UnitConfig = {
+  name: string;
+  count: number;
+};
+
 type OmrLayoutProps = {
   mode: "create" | "grading";
   palette: {
@@ -52,6 +57,10 @@ type OmrLayoutProps = {
   setUnitRowCount?: (val: number) => void;
   unitNames?: string[];
   setUnitName?: (index: number, val: string) => void;
+  unitConfigs?: UnitConfig[];
+  setUnitConfig?: (index: number, config: UnitConfig) => void;
+  addUnitConfig?: () => void;
+  removeUnitConfig?: (index: number) => void;
 };
 
 export default function OmrLayout({
@@ -86,6 +95,10 @@ export default function OmrLayout({
   setUnitRowCount,
   unitNames,
   setUnitName,
+  unitConfigs,
+  setUnitConfig,
+  addUnitConfig,
+  removeUnitConfig,
 }: OmrLayoutProps) {
   
   // 모바일 "한 문제 집중 모드"를 제어하기 위한 포커스 인덱스 상태
@@ -103,9 +116,7 @@ export default function OmrLayout({
       : Math.min(currentMobileActiveIndex, answersList.length - 1);
   const activeItem = answersList[activeIndex];
   const [questionCountDraft, setQuestionCountDraft] = useState<string | null>(null);
-  const [unitRowCountDraft, setUnitRowCountDraft] = useState<string | null>(null);
   const questionCountValue = questionCountDraft ?? (questionCount !== undefined ? String(questionCount) : "");
-  const unitRowCountValue = unitRowCountDraft ?? (unitRowCount !== undefined ? String(unitRowCount) : "");
   const resultAnswers = isGraded && mode === "grading" ? (gradedAnswers ?? userAnswers) : userAnswers;
   const inputsLocked = answersLocked ?? (mode === "grading" && isGraded);
   const lockedQuestionSet = useMemo(
@@ -145,7 +156,6 @@ export default function OmrLayout({
   };
 
   const handleUnitRowCountInput = (value: string) => {
-    setUnitRowCountDraft(value);
     if (!setUnitRowCount || value.trim() === "") {
       return;
     }
@@ -154,10 +164,6 @@ export default function OmrLayout({
     if (Number.isFinite(nextCount)) {
       setUnitRowCount(Math.max(1, nextCount));
     }
-  };
-
-  const restoreUnitRowCountDraft = () => {
-    setUnitRowCountDraft(null);
   };
 
   const moveMobileActiveIndex = useCallback((nextIndexOrUpdater: number | ((previous: number) => number)) => {
@@ -214,13 +220,34 @@ export default function OmrLayout({
     return () => window.clearTimeout(timeout);
   }, [activeIndex, focusActiveQuestionSignal]);
 
+  const unitControls = unitConfigs?.length
+    ? unitConfigs
+    : Array.from({
+        length: unitMode && unitRowCount ? Math.max(1, Math.ceil(answersList.length / Math.max(1, unitRowCount))) : 0,
+      }, (_, index) => ({
+        name: unitNames?.[index] ?? `${index + 1}단원`,
+        count: Math.max(1, unitRowCount ?? answersList.length),
+      }));
+
   // OMR 가로 정렬 다단 구조 가공 (데스크톱 전용)
-  const columnCount = Math.ceil(answersList.length / 20);
-  const chunkedColumns = Array.from({ length: columnCount }, (_, i) => {
-    return answersList.slice(i * 20, (i + 1) * 20);
-  });
-  const unitCount = unitMode && unitRowCount ? Math.max(1, Math.ceil(answersList.length / Math.max(1, unitRowCount))) : 0;
-  const displayedUnitNames = Array.from({ length: unitCount }, (_, index) => unitNames?.[index] ?? `${index + 1}단원`);
+  const chunkedColumns = useMemo(() => {
+    if (!unitMode) {
+      const columnCount = Math.ceil(answersList.length / 20);
+      return Array.from({ length: columnCount }, (_, i) => answersList.slice(i * 20, (i + 1) * 20));
+    }
+
+    const unitChunks: ExtractedAnswer[][] = [];
+    let currentChunk: ExtractedAnswer[] = [];
+    answersList.forEach((item, index) => {
+      if (index > 0 && item.isUnitStart) {
+        unitChunks.push(currentChunk);
+        currentChunk = [];
+      }
+      currentChunk.push(item);
+    });
+    if (currentChunk.length > 0) unitChunks.push(currentChunk);
+    return unitChunks.length > 0 ? unitChunks : [answersList];
+  }, [answersList, unitMode]);
   const shouldShowUnitNumbers = unitMode || answersList.some((item) => Boolean(item.unitName));
   const getDisplayQuestionNumber = useCallback(
     (item: ExtractedAnswer, index: number) => {
@@ -444,7 +471,7 @@ export default function OmrLayout({
               </div>
             )}
 
-            {mode === "create" && setUnitMode && setUnitRowCount && setUnitName && (
+            {mode === "create" && setUnitMode && (setUnitConfig || (setUnitRowCount && setUnitName)) && (
               <div className="border border-gray-400 bg-white p-2">
                 <label className="flex cursor-pointer items-center justify-between gap-2">
                   <span className={`text-[10px] font-black ${palette.solidText}`}>단원 기능</span>
@@ -458,31 +485,54 @@ export default function OmrLayout({
 
                 {unitMode && (
                   <div className="mt-2 space-y-2 border-t border-gray-200 pt-2">
-                    <label className="grid grid-cols-[76px_1fr] items-center gap-2 text-[10px] font-bold text-gray-600">
-                      단원당 문항
-                      <input
-                        type="number"
-                        min={1}
-                        value={unitRowCountValue}
-                        onChange={(event) => handleUnitRowCountInput(event.target.value)}
-                        onBlur={restoreUnitRowCountDraft}
-                        className="h-8 border border-gray-300 bg-slate-50 text-center font-mono text-xs font-black"
-                      />
-                    </label>
                     <div className="max-h-36 space-y-1 overflow-y-auto pr-1">
-                      {displayedUnitNames.map((name, index) => (
-                        <label key={index} className="grid grid-cols-[42px_1fr] items-center gap-1 text-[10px] font-bold text-gray-600">
-                          {index + 1}단원
+                      {unitControls.map((unit, index) => (
+                        <div key={index} className="grid grid-cols-[36px_1fr_48px_20px] items-center gap-1 text-[10px] font-bold text-gray-600">
+                          <span>{index + 1}</span>
                           <input
                             type="text"
-                            value={name}
-                            onChange={(event) => setUnitName(index, event.target.value)}
+                            value={unit.name}
+                            onChange={(event) =>
+                              setUnitConfig
+                                ? setUnitConfig(index, { ...unit, name: event.target.value })
+                                : setUnitName?.(index, event.target.value)
+                            }
                             className="h-8 border border-gray-300 bg-slate-50 px-2 text-xs font-black text-gray-800"
                             placeholder="단원 이름"
                           />
-                        </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={unit.count}
+                            onChange={(event) =>
+                              setUnitConfig
+                                ? setUnitConfig(index, { ...unit, count: Math.max(1, Number(event.target.value) || 1) })
+                                : handleUnitRowCountInput(event.target.value)
+                            }
+                            className="h-8 border border-gray-300 bg-slate-50 text-center font-mono text-xs font-black"
+                            aria-label={`${index + 1}단원 문제수`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeUnitConfig?.(index)}
+                            disabled={!removeUnitConfig || unitControls.length <= 1}
+                            className="h-8 border border-gray-300 bg-white text-xs font-black text-red-700 disabled:opacity-30"
+                            aria-label={`${index + 1}단원 삭제`}
+                          >
+                            -
+                          </button>
+                        </div>
                       ))}
                     </div>
+                    {addUnitConfig && (
+                      <button
+                        type="button"
+                        onClick={addUnitConfig}
+                        className="h-8 w-full border border-[#214832] bg-[#eef6e9] text-[10px] font-black text-[#214832]"
+                      >
+                        단원 추가
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -705,7 +755,7 @@ export default function OmrLayout({
               )}
             </div>
 
-            {setUnitMode && setUnitRowCount && setUnitName && (
+            {setUnitMode && (setUnitConfig || (setUnitRowCount && setUnitName)) && (
               <div className="border-t border-gray-200 pt-3">
                 <label className="flex h-11 items-center justify-between border border-slate-300 bg-slate-50 px-3">
                   <span className="text-xs font-black text-slate-700">단원 기능 켜기</span>
@@ -718,31 +768,54 @@ export default function OmrLayout({
                 </label>
                 {unitMode && (
                   <div className="mt-2 space-y-2">
-                    <label className="grid grid-cols-[92px_1fr] items-center gap-2 text-xs font-black text-slate-600">
-                      단원당 문항
-                      <input
-                        type="number"
-                        min={1}
-                        value={unitRowCountValue}
-                        onChange={(event) => handleUnitRowCountInput(event.target.value)}
-                        onBlur={restoreUnitRowCountDraft}
-                        className="h-10 border border-gray-300 bg-slate-50 text-center text-base font-black"
-                      />
-                    </label>
                     <div className="grid max-h-36 gap-2 overflow-y-auto pr-1">
-                      {displayedUnitNames.map((name, index) => (
-                        <label key={index} className="grid grid-cols-[64px_1fr] items-center gap-2 text-xs font-black text-slate-600">
-                          {index + 1}단원
+                      {unitControls.map((unit, index) => (
+                        <div key={index} className="grid grid-cols-[40px_minmax(0,1fr)_72px_40px] items-center gap-2 text-xs font-black text-slate-600">
+                          <span>{index + 1}</span>
                           <input
                             type="text"
-                            value={name}
-                            onChange={(event) => setUnitName(index, event.target.value)}
+                            value={unit.name}
+                            onChange={(event) =>
+                              setUnitConfig
+                                ? setUnitConfig(index, { ...unit, name: event.target.value })
+                                : setUnitName?.(index, event.target.value)
+                            }
                             placeholder="단원 이름"
                             className="h-10 border border-gray-300 bg-slate-50 px-3 text-sm font-black text-slate-800"
                           />
-                        </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={unit.count}
+                            onChange={(event) =>
+                              setUnitConfig
+                                ? setUnitConfig(index, { ...unit, count: Math.max(1, Number(event.target.value) || 1) })
+                                : handleUnitRowCountInput(event.target.value)
+                            }
+                            className="h-10 border border-gray-300 bg-slate-50 text-center text-sm font-black"
+                            aria-label={`${index + 1}단원 문제수`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeUnitConfig?.(index)}
+                            disabled={!removeUnitConfig || unitControls.length <= 1}
+                            className="h-10 border border-gray-300 bg-white text-base font-black text-red-700 disabled:opacity-30"
+                            aria-label={`${index + 1}단원 삭제`}
+                          >
+                            -
+                          </button>
+                        </div>
                       ))}
                     </div>
+                    {addUnitConfig && (
+                      <button
+                        type="button"
+                        onClick={addUnitConfig}
+                        className="h-10 w-full border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832]"
+                      >
+                        단원 추가
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

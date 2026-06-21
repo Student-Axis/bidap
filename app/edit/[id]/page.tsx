@@ -13,6 +13,15 @@ type ExtractedAnswer = {
   kind: "choice" | "short";
   confidence: number;
   column: number;
+  unitName?: string;
+  unitIndex?: number;
+  unitRowSpan?: number;
+  isUnitStart?: boolean;
+};
+
+type UnitConfig = {
+  name: string;
+  count: number;
 };
 
 type SheetPurpose = "workbook" | "mock" | "exam";
@@ -141,6 +150,94 @@ function buildEditedAnswers(
   }));
 }
 
+function stripUnitMetadata(answer: ExtractedAnswer): ExtractedAnswer {
+  const { unitName, unitIndex, unitRowSpan, isUnitStart, ...rest } = answer;
+  void unitName;
+  void unitIndex;
+  void unitRowSpan;
+  void isUnitStart;
+  return rest;
+}
+
+function sumUnitCounts(configs: UnitConfig[]) {
+  return configs.reduce((sum, unit) => sum + Math.max(1, Math.floor(Number(unit.count) || 1)), 0);
+}
+
+function normalizeUnitConfigs(configs: UnitConfig[], totalCount: number) {
+  const safeTotal = Math.max(1, Math.floor(totalCount));
+  const cleanConfigs = configs.map((unit, index) => ({
+    name: unit.name?.trim() || `${index + 1}단원`,
+    count: Math.max(1, Math.floor(Number(unit.count) || 1)),
+  }));
+
+  if (cleanConfigs.length === 0) {
+    return [{ name: "1단원", count: safeTotal }];
+  }
+
+  let remaining = safeTotal;
+  const nextConfigs: UnitConfig[] = [];
+  for (const [index, unit] of cleanConfigs.entries()) {
+    if (remaining <= 0) break;
+    const count = index === cleanConfigs.length - 1 ? remaining : Math.min(unit.count, remaining);
+    nextConfigs.push({ name: unit.name, count });
+    remaining -= count;
+  }
+
+  if (remaining > 0) {
+    nextConfigs[nextConfigs.length - 1].count += remaining;
+  }
+
+  return nextConfigs;
+}
+
+function buildUnitConfigsFromAnswers(answers: ExtractedAnswer[]) {
+  const configs: UnitConfig[] = [];
+  answers.forEach((answer) => {
+    const name = answer.unitName?.trim();
+    if (!name) return;
+
+    const shouldStart = answer.isUnitStart || configs.length === 0 || configs.at(-1)?.name !== name;
+    if (shouldStart) {
+      configs.push({ name, count: 1 });
+      return;
+    }
+
+    configs[configs.length - 1].count += 1;
+  });
+
+  return configs.length > 0 ? configs : [{ name: "1단원", count: Math.max(1, answers.length) }];
+}
+
+function applyUnitMetadata(answers: ExtractedAnswer[], enabled: boolean, configs: UnitConfig[]) {
+  if (!enabled) {
+    return answers.map(stripUnitMetadata);
+  }
+
+  const normalizedConfigs = normalizeUnitConfigs(configs, answers.length);
+  return answers.map((answer, index) => {
+    let cursor = 0;
+    const unitIndex = Math.max(
+      0,
+      normalizedConfigs.findIndex((unit) => {
+        const start = cursor;
+        cursor += unit.count;
+        return index >= start && index < cursor;
+      }),
+    );
+    const unitStartIndex = normalizedConfigs.slice(0, unitIndex).reduce((sum, unit) => sum + unit.count, 0);
+    const unit = normalizedConfigs[unitIndex] ?? normalizedConfigs[0];
+    const isUnitStart = index === unitStartIndex;
+
+    return {
+      ...answer,
+      unitName: unit.name,
+      unitIndex,
+      isUnitStart,
+      unitRowSpan: isUnitStart ? unit.count : undefined,
+    };
+  });
+}
+
 export default function EditAnswerSheetPage() {
   const router = useRouter();
   const params = useParams();
@@ -154,6 +251,8 @@ export default function EditAnswerSheetPage() {
   const [questionCount, setQuestionCount] = useState(1);
   const [startNumber, setStartNumber] = useState(1);
   const [answers, setAnswers] = useState<ExtractedAnswer[]>([]);
+  const [unitMode, setUnitMode] = useState(false);
+  const [unitConfigs, setUnitConfigs] = useState<UnitConfig[]>([{ name: "1단원", count: 1 }]);
   const [examPointMode, setExamPointMode] = useState<ExamPointMode>("one");
   const [examScorePoints, setExamScorePoints] = useState<Record<number, ScorePointValue>>({});
 
@@ -177,6 +276,9 @@ export default function EditAnswerSheetPage() {
         setAnswers(sortedAnswers);
         setQuestionCount(sortedAnswers.length || 1);
         setStartNumber(sortedAnswers[0]?.number ?? 1);
+        const loadedUnitConfigs = buildUnitConfigsFromAnswers(sortedAnswers);
+        setUnitMode(sortedAnswers.some((item) => Boolean(item.unitName)));
+        setUnitConfigs(normalizeUnitConfigs(loadedUnitConfigs, sortedAnswers.length || 1));
         const initialScorePoints =
           target.purpose === "exam"
             ? syncExamScorePoints(sortedAnswers, "custom", target.defaultScorePoints ?? {})
@@ -222,8 +324,10 @@ export default function EditAnswerSheetPage() {
 
   const handleQuestionCountChange = (count: number) => {
     const nextCount = Math.max(1, count);
-    const nextAnswers = buildEditedAnswers(nextCount, answers, startNumber);
+    const nextUnitConfigs = normalizeUnitConfigs(unitConfigs, nextCount);
+    const nextAnswers = applyUnitMetadata(buildEditedAnswers(nextCount, answers, startNumber), unitMode, nextUnitConfigs);
     setQuestionCount(nextCount);
+    setUnitConfigs(nextUnitConfigs);
     setAnswers(nextAnswers);
     if ((sheet?.purpose ?? "workbook") === "exam") {
       setExamScorePoints((points) => syncExamScorePoints(nextAnswers, examPointMode, points));
@@ -232,7 +336,7 @@ export default function EditAnswerSheetPage() {
 
   const handleStartNumberChange = (nextStart: number) => {
     const safeStart = Math.max(1, nextStart);
-    const nextAnswers = buildEditedAnswers(questionCount, answers, safeStart);
+    const nextAnswers = applyUnitMetadata(buildEditedAnswers(questionCount, answers, safeStart), unitMode, unitConfigs);
     setStartNumber(safeStart);
     setAnswers(nextAnswers);
     if ((sheet?.purpose ?? "workbook") === "exam") {
@@ -250,6 +354,44 @@ export default function EditAnswerSheetPage() {
     const safePoint = point.trim() === "" || !Number.isFinite(numericPoint) ? "" : Math.max(0, numericPoint);
     setExamPointMode("custom");
     setExamScorePoints((prev) => ({ ...prev, [questionNumber]: safePoint }));
+  };
+
+  const handleUnitModeChange = (enabled: boolean) => {
+    const nextUnitConfigs = normalizeUnitConfigs(unitConfigs, questionCount);
+    setUnitMode(enabled);
+    setUnitConfigs(nextUnitConfigs);
+    setAnswers((prev) => applyUnitMetadata(prev, enabled, nextUnitConfigs));
+  };
+
+  const applyUnitConfigs = (configs: UnitConfig[]) => {
+    const nextUnitConfigs = configs.map((unit, index) => ({
+      name: unit.name || `${index + 1}단원`,
+      count: Math.max(1, Math.floor(Number(unit.count) || 1)),
+    }));
+    const nextCount = sumUnitCounts(nextUnitConfigs);
+    const nextAnswers = applyUnitMetadata(buildEditedAnswers(nextCount, answers, startNumber), unitMode, nextUnitConfigs);
+
+    setUnitConfigs(nextUnitConfigs);
+    setQuestionCount(nextCount);
+    setAnswers(nextAnswers);
+    if ((sheet?.purpose ?? "workbook") === "exam") {
+      setExamScorePoints((points) => syncExamScorePoints(nextAnswers, examPointMode, points));
+    }
+  };
+
+  const handleUnitConfigChange = (index: number, config: UnitConfig) => {
+    const nextUnitConfigs = [...unitConfigs];
+    nextUnitConfigs[index] = config;
+    applyUnitConfigs(nextUnitConfigs);
+  };
+
+  const handleAddUnitConfig = () => {
+    applyUnitConfigs([...unitConfigs, { name: `${unitConfigs.length + 1}단원`, count: 1 }]);
+  };
+
+  const handleRemoveUnitConfig = (index: number) => {
+    if (unitConfigs.length <= 1) return;
+    applyUnitConfigs(unitConfigs.filter((_, unitIndex) => unitIndex !== index));
   };
 
   const examPerfectScore = useMemo(
@@ -420,6 +562,12 @@ export default function EditAnswerSheetPage() {
             ),
           );
         }}
+        unitMode={unitMode}
+        setUnitMode={handleUnitModeChange}
+        unitConfigs={unitConfigs}
+        setUnitConfig={handleUnitConfigChange}
+        addUnitConfig={handleAddUnitConfig}
+        removeUnitConfig={handleRemoveUnitConfig}
         onAction={handleSave}
         period={period}
         setPeriod={setPeriod}
