@@ -5,7 +5,7 @@ import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
 let ensureTablesPromise: Promise<void> | null = null;
-const SCHEMA_VERSION = "2026-06-20-shared-engagements-v1";
+const SCHEMA_VERSION = "2026-06-21-shared-popularity-v1";
 
 type StoredAnswer = {
   number: number;
@@ -440,6 +440,12 @@ async function setupTables() {
   await sql`
     CREATE INDEX IF NOT EXISTS idx_answer_sheets_shared_lookup
     ON answer_sheets (is_shared, share_blocked, shared_at DESC);
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_answer_sheets_shared_popular
+    ON answer_sheets (is_shared, share_blocked, shared_solve_count DESC, shared_view_count DESC, shared_at DESC)
+    WHERE share_token IS NOT NULL;
   `;
 
   await sql`
@@ -1690,7 +1696,11 @@ export async function getSharedSheets(query = "", ownerUserId?: string | null) {
       AND (${ownerFilter}::text IS NULL OR s.user_id = ${ownerFilter})
       AND (${query.trim()} = '' OR s.title ILIKE ${keyword} OR s.page_label ILIKE ${keyword})
     GROUP BY s.id, u.email
-    ORDER BY s.shared_at DESC NULLS LAST, s.created_at DESC
+    ORDER BY
+      COALESCE(s.shared_solve_count, 0) DESC,
+      COALESCE(s.shared_view_count, 0) DESC,
+      s.shared_at DESC NULLS LAST,
+      s.created_at DESC
     LIMIT 60
   `;
 
@@ -1711,7 +1721,9 @@ export async function getSharedSheetGroups(query = "", ownerUserId?: string | nu
       g.shared_at as "sharedAt",
       u.email as "ownerEmail",
       COUNT(gi.sheet_id)::int as "sheetCount",
-      COALESCE(SUM(jsonb_array_length(s.answers)), 0)::int as "answerCount"
+      COALESCE(SUM(jsonb_array_length(s.answers)), 0)::int as "answerCount",
+      COALESCE(SUM(s.shared_view_count), 0)::int as "sharedViewCount",
+      COALESCE(SUM(s.shared_solve_count), 0)::int as "sharedSolveCount"
     FROM answer_sheet_groups g
     LEFT JOIN users u ON u.id = g.user_id
     LEFT JOIN answer_sheet_group_items gi ON gi.group_id = g.id
@@ -1722,7 +1734,11 @@ export async function getSharedSheetGroups(query = "", ownerUserId?: string | nu
       AND (${ownerFilter}::text IS NULL OR g.user_id = ${ownerFilter})
       AND (${query.trim()} = '' OR g.name ILIKE ${keyword} OR s.title ILIKE ${keyword} OR s.page_label ILIKE ${keyword})
     GROUP BY g.id, u.email
-    ORDER BY g.shared_at DESC NULLS LAST, g.created_at DESC
+    ORDER BY
+      COALESCE(SUM(s.shared_solve_count), 0) DESC,
+      COALESCE(SUM(s.shared_view_count), 0) DESC,
+      g.shared_at DESC NULLS LAST,
+      g.created_at DESC
     LIMIT 60
   `;
 

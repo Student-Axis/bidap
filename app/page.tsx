@@ -764,7 +764,7 @@ export default function DashboardPage() {
             </p>
             {sheet.isShared && !sheet.importedFromShare && (
               <p className="mt-1 text-[10px] font-black text-[#214832]">
-                조회 {sheet.sharedViewCount ?? 0} · 풀이 {sheet.sharedSolveCount ?? 0}
+                {sheet.sharedSolveCount ?? 0}명이 풀었어요 · 조회 {sheet.sharedViewCount ?? 0}
               </p>
             )}
           </div>

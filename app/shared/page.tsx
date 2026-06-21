@@ -26,12 +26,22 @@ type SharedGroup = {
   ownerEmail?: string | null;
   sheetCount: number;
   answerCount: number;
+  sharedViewCount?: number;
+  sharedSolveCount?: number;
 };
+
+type SharedListItem =
+  | { kind: "group"; group: SharedGroup }
+  | { kind: "sheet"; sheet: SharedSheet };
 
 function getPurposeLabel(purpose?: string) {
   if (purpose === "mock") return "모의고사";
   if (purpose === "exam") return "시험지";
   return "문제집";
+}
+
+function getSolveCountLabel(count?: number) {
+  return `${count ?? 0}명이 풀었어요`;
 }
 
 export default function SharedSheetsPage() {
@@ -42,6 +52,18 @@ export default function SharedSheetsPage() {
   const [sheets, setSheets] = useState<SharedSheet[]>([]);
   const [groups, setGroups] = useState<SharedGroup[]>([]);
   const [loading, setLoading] = useState(true);
+  const sharedItems: SharedListItem[] = [
+    ...groups.map((group) => ({ kind: "group" as const, group })),
+    ...sheets.map((sheet) => ({ kind: "sheet" as const, sheet })),
+  ].sort((left, right) => {
+    const leftSolveCount = left.kind === "group" ? left.group.sharedSolveCount ?? 0 : left.sheet.sharedSolveCount ?? 0;
+    const rightSolveCount = right.kind === "group" ? right.group.sharedSolveCount ?? 0 : right.sheet.sharedSolveCount ?? 0;
+    if (leftSolveCount !== rightSolveCount) return rightSolveCount - leftSolveCount;
+
+    const leftViewCount = left.kind === "group" ? left.group.sharedViewCount ?? 0 : left.sheet.sharedViewCount ?? 0;
+    const rightViewCount = right.kind === "group" ? right.group.sharedViewCount ?? 0 : right.sheet.sharedViewCount ?? 0;
+    return rightViewCount - leftViewCount;
+  });
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -81,7 +103,7 @@ export default function SharedSheetsPage() {
           <div className="min-w-0">
             <h1 className="text-base font-black sm:text-lg">공유 답지 찾기</h1>
             <p className="mt-0.5 hidden text-xs font-semibold text-[#667067] sm:block">
-              답지 이름으로 검색하고 링크/QR로 공유할 수 있습니다.
+              사람들이 많이 푼 답지부터 인기순으로 보여줍니다.
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
@@ -134,61 +156,85 @@ export default function SharedSheetsPage() {
             <p className="col-span-full border border-[#cfd7cc] bg-white py-10 text-center text-xs font-bold text-[#667067]">
               공유 답지를 검색 중...
             </p>
-          ) : sheets.length === 0 && groups.length === 0 ? (
+          ) : sharedItems.length === 0 ? (
             <p className="col-span-full border border-dashed border-[#cfd7cc] bg-white py-10 text-center text-xs font-bold text-[#667067]">
               {myOnly ? "내가 공유한 정답지가 없습니다." : "검색 결과가 없습니다."}
             </p>
           ) : (
             <>
-              {groups.map((group) => (
-                <button
-                  key={`group-${group.id}`}
-                  type="button"
-                  onClick={() => router.push(`/shared/group/${group.shareToken}`)}
-                  className="min-h-28 border border-[#214832] bg-[#eef6e9] p-4 text-left shadow-xs hover:bg-[#dff3e2]"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="line-clamp-2 text-base font-black text-[#101612] sm:text-sm">{group.name}</h2>
-                      <p className="mt-1 text-xs font-semibold leading-5 text-[#526058]">
-                        그룹 · {group.sheetCount}개 정답지 · {group.answerCount}문항
+              {sharedItems.map((item) => {
+                if (item.kind === "group") {
+                  const { group } = item;
+                  return (
+                    <button
+                      key={`group-${group.id}`}
+                      type="button"
+                      onClick={() => router.push(`/shared/group/${group.shareToken}`)}
+                      className="min-h-28 border border-[#214832] bg-[#eef6e9] p-4 text-left shadow-xs hover:bg-[#dff3e2]"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h2 className="line-clamp-2 text-base font-black text-[#101612] sm:text-sm">{group.name}</h2>
+                          <p className="mt-1 text-xs font-semibold leading-5 text-[#526058]">
+                            그룹 · {group.sheetCount}개 정답지 · {group.answerCount}문항
+                          </p>
+                          <p className="mt-2 text-xs font-black text-[#214832]">
+                            {getSolveCountLabel(group.sharedSolveCount)} · 조회 {group.sharedViewCount ?? 0}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          {(group.sharedSolveCount ?? 0) > 0 && (
+                            <span className="border border-[#214832] bg-[#214832] px-2 py-1 text-[10px] font-black text-white">
+                              인기
+                            </span>
+                          )}
+                          <span className="border border-[#214832] bg-white px-2 py-1 text-[10px] font-black text-[#214832]">
+                            그룹
+                          </span>
+                        </div>
+                      </div>
+                      <p className="mt-3 truncate text-xs font-semibold text-[#667067] sm:text-[11px]">
+                        등록자 {group.ownerEmail || "익명"}
                       </p>
+                    </button>
+                  );
+                }
+
+                const { sheet } = item;
+                return (
+                  <button
+                    key={sheet.id}
+                    type="button"
+                    onClick={() => router.push(`/shared/${sheet.shareToken}`)}
+                    className="min-h-28 border border-[#cfd7cc] bg-white p-4 text-left shadow-xs hover:bg-[#fbfcfa]"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h2 className="line-clamp-2 text-base font-black text-[#101612] sm:text-sm">{sheet.title}</h2>
+                        <p className="mt-1 text-xs font-semibold leading-5 text-[#667067]">
+                          {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
+                        </p>
+                        <p className="mt-2 text-xs font-black text-[#214832]">
+                          {getSolveCountLabel(sheet.sharedSolveCount)} · 조회 {sheet.sharedViewCount ?? 0}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        {(sheet.sharedSolveCount ?? 0) > 0 && (
+                          <span className="border border-[#214832] bg-[#214832] px-2 py-1 text-[10px] font-black text-white">
+                            인기
+                          </span>
+                        )}
+                        <span className="border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1 text-[10px] font-black text-[#566158]">
+                          공유
+                        </span>
+                      </div>
                     </div>
-                    <span className="shrink-0 border border-[#214832] bg-white px-2 py-1 text-[10px] font-black text-[#214832]">
-                      그룹
-                    </span>
-                  </div>
-                  <p className="mt-3 truncate text-xs font-semibold text-[#667067] sm:text-[11px]">
-                    등록자 {group.ownerEmail || "익명"}
-                  </p>
-                </button>
-              ))}
-              {sheets.map((sheet) => (
-                <button
-                  key={sheet.id}
-                  type="button"
-                  onClick={() => router.push(`/shared/${sheet.shareToken}`)}
-                  className="min-h-28 border border-[#cfd7cc] bg-white p-4 text-left shadow-xs hover:bg-[#fbfcfa]"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="line-clamp-2 text-base font-black text-[#101612] sm:text-sm">{sheet.title}</h2>
-                      <p className="mt-1 text-xs font-semibold leading-5 text-[#667067]">
-                        {getPurposeLabel(sheet.purpose)} · {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항
-                      </p>
-                      <p className="mt-1 text-[11px] font-black text-[#214832]">
-                        조회 {sheet.sharedViewCount ?? 0} · 풀이 {sheet.sharedSolveCount ?? 0}
-                      </p>
-                    </div>
-                    <span className="shrink-0 border border-[#dfe4dc] bg-[#f8fafc] px-2 py-1 text-[10px] font-black text-[#566158]">
-                      공유
-                    </span>
-                  </div>
-                  <p className="mt-3 truncate text-xs font-semibold text-[#8a948c] sm:text-[11px]">
-                    등록자 {sheet.ownerEmail || "익명"}
-                  </p>
-                </button>
-              ))}
+                    <p className="mt-3 truncate text-xs font-semibold text-[#8a948c] sm:text-[11px]">
+                      등록자 {sheet.ownerEmail || "익명"}
+                    </p>
+                  </button>
+                );
+              })}
             </>
           )}
         </div>

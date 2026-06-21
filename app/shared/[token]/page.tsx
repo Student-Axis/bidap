@@ -125,7 +125,7 @@ export default function SharedSheetDetailPage() {
                 {sheet.pageLabel || "과목 미입력"} · {sheet.answers.length}문항 · 등록자 {sheet.ownerEmail || "익명"}
               </p>
               <p className="mt-2 text-xs font-black text-[#214832]">
-                조회 {sheet.sharedViewCount ?? 0} · 풀이 {sheet.sharedSolveCount ?? 0}
+                {sheet.sharedSolveCount ?? 0}명이 풀었어요 · 조회 {sheet.sharedViewCount ?? 0}
               </p>
             </div>
             <button
