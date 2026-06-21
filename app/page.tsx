@@ -133,6 +133,18 @@ function persistSheetCache(userId: string | undefined, sheets: ScanResult[]) {
   saveOfflineSheets(userId, sheets);
 }
 
+function updateGroupSheets(
+  groups: AnswerSheetGroup[],
+  updater: (sheet: ScanResult) => ScanResult | null,
+) {
+  return groups.map((group) => ({
+    ...group,
+    sheets: (group.sheets ?? [])
+      .map((sheet) => updater(sheet))
+      .filter((sheet): sheet is ScanResult => Boolean(sheet)),
+  }));
+}
+
 function getDashboardErrorMessage(error: unknown) {
   if (!(error instanceof Error) || !error.message) {
     return DASHBOARD_SERVER_ERROR_MESSAGE;
@@ -451,12 +463,11 @@ export default function DashboardPage() {
         deleteOfflineSheet(user.uid, sheetId);
         return next;
       });
-      setSheetGroups((prev) =>
-        prev.map((group) => ({
-          ...group,
-          sheets: (group.sheets ?? []).filter((sheet) => sheet.id !== sheetId),
-        })),
-      );
+      setSheetGroups((prev) => {
+        const nextGroups = updateGroupSheets(prev, (sheet) => (sheet.id === sheetId ? null : sheet));
+        saveOfflineGroups(user.uid, nextGroups);
+        return nextGroups;
+      });
       void loadUserSheets(user.uid);
       void loadUserGroups(user.uid);
     } catch (e) {
@@ -533,7 +544,11 @@ export default function DashboardPage() {
     setDeletingGroupId(group.id);
     try {
       await deleteAnswerSheetGroup(group.id, user.uid);
-      setSheetGroups((prev) => prev.filter((item) => item.id !== group.id));
+      setSheetGroups((prev) => {
+        const nextGroups = prev.filter((item) => item.id !== group.id);
+        saveOfflineGroups(user.uid, nextGroups);
+        return nextGroups;
+      });
     } catch (error) {
       console.error(error);
       alert(error instanceof Error ? error.message : "그룹 삭제 중 오류가 발생했습니다.");
@@ -556,7 +571,13 @@ export default function DashboardPage() {
       setSharingGroupId(group.id);
       try {
         await unshareAnswerSheetGroup(group.id, user.uid);
-        setSheetGroups((prev) => prev.map((item) => (item.id === group.id ? { ...item, isShared: false } : item)));
+        setSheetGroups((prev) => {
+          const nextGroups = prev.map((item) =>
+            item.id === group.id ? { ...item, isShared: false, shareToken: null } : item,
+          );
+          saveOfflineGroups(user.uid, nextGroups);
+          return nextGroups;
+        });
       } catch (error) {
         console.error(error);
         alert(error instanceof Error ? error.message : "그룹 공유 해제 중 오류가 발생했습니다.");
@@ -571,9 +592,11 @@ export default function DashboardPage() {
       const result = await shareAnswerSheetGroup(group.id, user.uid);
       const shareToken = String(result.shareToken);
       const shareUrl = `${window.location.origin}/shared/group/${shareToken}`;
-      setSheetGroups((prev) =>
-        prev.map((item) => (item.id === group.id ? { ...item, isShared: true, shareToken } : item)),
-      );
+      setSheetGroups((prev) => {
+        const nextGroups = prev.map((item) => (item.id === group.id ? { ...item, isShared: true, shareToken } : item));
+        saveOfflineGroups(user.uid, nextGroups);
+        return nextGroups;
+      });
       await navigator.clipboard?.writeText(shareUrl);
       setShareDialog({ title: group.name, url: shareUrl });
     } catch (error) {
@@ -605,10 +628,17 @@ export default function DashboardPage() {
         await unshareAnswerSheet(sheet.id, user.uid);
         setMySheets((prev) => {
           const next = prev.map((item) =>
-            item.id === sheet.id ? { ...item, isShared: false } : item,
+            item.id === sheet.id ? { ...item, isShared: false, shareToken: null } : item,
           );
           persistSheetCache(user.uid, next);
           return next;
+        });
+        setSheetGroups((prev) => {
+          const nextGroups = updateGroupSheets(prev, (item) =>
+            item.id === sheet.id ? { ...item, isShared: false, shareToken: null } : item,
+          );
+          saveOfflineGroups(user.uid, nextGroups);
+          return nextGroups;
         });
       } catch (error) {
         console.error(error);
@@ -630,6 +660,13 @@ export default function DashboardPage() {
         );
         persistSheetCache(user.uid, next);
         return next;
+      });
+      setSheetGroups((prev) => {
+        const nextGroups = updateGroupSheets(prev, (item) =>
+          item.id === sheet.id ? { ...item, isShared: true, shareToken } : item,
+        );
+        saveOfflineGroups(user.uid, nextGroups);
+        return nextGroups;
       });
       await navigator.clipboard?.writeText(shareUrl);
       setShareDialog({ title: sheet.title, url: shareUrl });

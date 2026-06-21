@@ -1184,6 +1184,29 @@ export async function deleteAnswerSheet(sheetId: number, userId: string) {
     WHERE sheet_id = ${sheetId}
   `;
 
+  const sessionRows = await sql`
+    SELECT id
+    FROM room_exam_sessions
+    WHERE sheet_id = ${sheetId}
+  `;
+
+  for (const session of sessionRows) {
+    await sql`
+      DELETE FROM room_exam_participants
+      WHERE session_id = ${Number(session.id)}
+    `;
+  }
+
+  await sql`
+    DELETE FROM room_exam_sessions
+    WHERE sheet_id = ${sheetId}
+  `;
+
+  await sql`
+    DELETE FROM shared_sheet_engagements
+    WHERE sheet_id = ${sheetId}
+  `;
+
   await sql`
     DELETE FROM user_progress
     WHERE sheet_id = ${sheetId}
@@ -1565,7 +1588,10 @@ export async function unshareAnswerSheet(sheetId: number, userId: string) {
 
   const result = await sql`
     UPDATE answer_sheets
-    SET is_shared = FALSE
+    SET
+      is_shared = FALSE,
+      share_token = NULL,
+      shared_at = NULL
     WHERE id = ${sheetId} AND user_id = ${userId}
     RETURNING id
   `;
@@ -1620,7 +1646,10 @@ export async function unshareAnswerSheetGroup(groupId: number, userId: string) {
 
   const result = await sql`
     UPDATE answer_sheet_groups
-    SET is_shared = FALSE
+    SET
+      is_shared = FALSE,
+      share_token = NULL,
+      shared_at = NULL
     WHERE id = ${groupId} AND user_id = ${userId}
     RETURNING id
   `;
