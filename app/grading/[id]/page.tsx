@@ -421,6 +421,34 @@ export default function GradingPage() {
     [activeSheet, answerKindOverrides],
   );
 
+  const getWorkbookDisplayQuestionNumber = useCallback(
+    (item: ExtractedAnswer, index: number) => {
+      if (!item.unitName) {
+        return item.number;
+      }
+
+      const unitStartIndex = answersList.findIndex((candidate, candidateIndex) => {
+        const sameUnit =
+          item.unitIndex !== undefined && candidate.unitIndex !== undefined
+            ? candidate.unitIndex === item.unitIndex
+            : candidate.unitName === item.unitName;
+        return sameUnit && (candidate.isUnitStart || candidateIndex === 0);
+      });
+
+      if (unitStartIndex < 0) {
+        const fallbackStartIndex = answersList.findIndex((candidate) =>
+          item.unitIndex !== undefined && candidate.unitIndex !== undefined
+            ? candidate.unitIndex === item.unitIndex
+            : candidate.unitName === item.unitName,
+        );
+        return fallbackStartIndex >= 0 ? index - fallbackStartIndex + 1 : item.number;
+      }
+
+      return index - unitStartIndex + 1;
+    },
+    [answersList],
+  );
+
   const workbookStats = useMemo(() => {
     let entered = 0;
     const attemptedNumbers = new Set<number>();
@@ -491,6 +519,9 @@ export default function GradingPage() {
   }, [answersList, gradedAnswers, isGraded, scorePoints, userAnswers]);
 
   const currentWorkbookItem = answersList[workbookIndex];
+  const currentWorkbookDisplayNumber = currentWorkbookItem
+    ? getWorkbookDisplayQuestionNumber(currentWorkbookItem, workbookIndex)
+    : "-";
   const currentWorkbookValue = currentWorkbookItem
     ? userAnswers[currentWorkbookItem.number] ?? ""
     : "";
@@ -1013,7 +1044,7 @@ export default function GradingPage() {
                   </p>
                 )}
                 <h3 className="mt-1 text-3xl font-black text-[#101612] sm:text-xl">
-                  {currentWorkbookItem?.number ?? "-"}번 문제
+                  {currentWorkbookDisplayNumber}번 문제
                 </h3>
               </div>
               <div className="grid grid-cols-[1fr_auto] items-center gap-2 sm:flex">
@@ -1105,8 +1136,12 @@ export default function GradingPage() {
                 <div className="mt-5 min-h-16">
                   {currentWorkbookSubmitted && (
                     currentWorkbookCorrect ? (
-                      <div className="border border-emerald-300 bg-emerald-50 px-4 py-3 text-base font-black text-emerald-700 sm:text-sm">
-                        O 정답입니다. 1초 뒤 다음 문제로 이동합니다.
+                      <div className={`border px-4 py-3 text-base font-black sm:text-sm ${
+                        currentWorkbookWrongAttempts.length > 0
+                          ? "border-orange-300 bg-orange-50 text-orange-700"
+                          : "border-emerald-300 bg-emerald-50 text-emerald-700"
+                      }`}>
+                        O 정답입니다. {currentWorkbookWrongAttempts.length > 0 ? "다시 풀어 맞춘 문제입니다. " : ""}1초 뒤 다음 문제로 이동합니다.
                       </div>
                     ) : (
                       <div className="border border-rose-300 bg-rose-50 px-4 py-3 text-base font-black text-rose-600 sm:text-sm">
@@ -1195,29 +1230,43 @@ export default function GradingPage() {
             <div className="mt-3 border border-[#dfe4dc] bg-[#fbfcfa] px-3 py-2 text-xs font-black text-[#566158]">
               전체 문항 {workbookStats.total}개 · 시도 기록 {attemptHistory.length}개
             </div>
-            <div className="mt-5 grid grid-cols-6 gap-1.5 min-[420px]:grid-cols-8">
+            <div className="mt-5 grid grid-cols-4 gap-2 min-[420px]:grid-cols-5 sm:grid-cols-4">
               {answersList.map((item, index) => {
                 const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
                 const submitted = workbookSubmitted[item.number] ?? false;
+                const solved = isWorkbookItemSolved(item, userAnswers, workbookSubmitted);
+                const hadWrongAttempt = wrongAttemptsByQuestion.has(item.number);
                 const attempted = submitted || attemptsByQuestion.has(item.number);
+                const displayQuestionNumber = getWorkbookDisplayQuestionNumber(item, index);
                 return (
                   <button
                     key={item.number}
                     type="button"
                     onClick={() => moveToWorkbookIndex(index)}
-                    className={`aspect-square text-xs font-black border cursor-pointer sm:text-[10px] ${
+                    className={`flex aspect-[3/4] min-h-16 flex-col items-center justify-between border px-1.5 py-2 text-xs font-black shadow-xs transition cursor-pointer sm:min-h-18 sm:text-[10px] ${
                       workbookIndex === index
                         ? "ring-2 ring-[#214832] ring-offset-1"
                         : ""
                     } ${
-                      attempted
+                      solved && hadWrongAttempt
+                        ? "border-orange-400 bg-orange-100 text-orange-800"
+                        : solved
                         ? "bg-[#214832] border-[#214832] text-white"
+                        : attempted
+                          ? "border-rose-300 bg-rose-50 text-rose-700"
                         : value
                           ? "bg-slate-700 border-slate-700 text-white"
                           : "bg-[#f8fafc] border-[#cbd5e1] text-[#566158]"
                     }`}
+                    title={item.unitName ? `${item.unitName} ${displayQuestionNumber}번` : `${item.number}번`}
                   >
-                    {item.number}
+                    <span className="w-full truncate text-[9px] font-black opacity-75">
+                      {item.unitName ?? "문제"}
+                    </span>
+                    <span className="text-lg leading-none sm:text-base">{displayQuestionNumber}</span>
+                    <span className="text-[9px] font-black opacity-75">
+                      {solved && hadWrongAttempt ? "재정답" : solved ? "정답" : attempted ? "오답" : value ? "입력" : "대기"}
+                    </span>
                   </button>
                 );
               })}
