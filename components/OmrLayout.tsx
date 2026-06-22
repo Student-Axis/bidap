@@ -248,6 +248,14 @@ export default function OmrLayout({
     if (currentChunk.length > 0) unitChunks.push(currentChunk);
     return unitChunks.length > 0 ? unitChunks : [answersList];
   }, [answersList, unitMode]);
+  const columnStartIndexes = useMemo(() => {
+    let cursor = 0;
+    return chunkedColumns.map((column) => {
+      const start = cursor;
+      cursor += column.length;
+      return start;
+    });
+  }, [chunkedColumns]);
   const shouldShowUnitNumbers = unitMode || answersList.some((item) => Boolean(item.unitName));
   const getDisplayQuestionNumber = useCallback(
     (item: ExtractedAnswer, index: number) => {
@@ -571,20 +579,64 @@ export default function OmrLayout({
                 className="w-[210px] shrink-0 border-2 bg-white flex flex-col overflow-hidden"
                 style={{ borderColor: palette.primary.split(" ")[0].replace("border-", "") }}
               >
-                <div className={`${palette.fillBg} text-white text-center font-black text-xs py-1.5`}>
-                  {getDisplayQuestionNumber(colAnswers[0], colIdx * 20)} ~ {getDisplayQuestionNumber(colAnswers[colAnswers.length - 1], colIdx * 20 + colAnswers.length - 1)}
-                </div>
+                {unitMode ? (
+                  <div className={`${palette.fillBg} space-y-1.5 p-2 text-white`}>
+                    {mode === "create" && setUnitConfig ? (
+                      <>
+                        <div className="grid grid-cols-[minmax(0,1fr)_52px] gap-1">
+                          <input
+                            type="text"
+                            value={unitControls[colIdx]?.name ?? `${colIdx + 1}단원`}
+                            onChange={(event) =>
+                              setUnitConfig(colIdx, {
+                                name: event.target.value,
+                                count: unitControls[colIdx]?.count ?? colAnswers.length,
+                              })
+                            }
+                            className="h-8 min-w-0 border border-white/40 bg-white/95 px-2 text-center text-[11px] font-black text-[#1e293b] outline-hidden focus:border-white"
+                            aria-label={`${colIdx + 1}단원 이름`}
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            value={unitControls[colIdx]?.count ?? colAnswers.length}
+                            onChange={(event) =>
+                              setUnitConfig(colIdx, {
+                                name: unitControls[colIdx]?.name ?? `${colIdx + 1}단원`,
+                                count: Math.max(1, Number(event.target.value) || 1),
+                              })
+                            }
+                            className="h-8 border border-white/40 bg-white/95 text-center font-mono text-[11px] font-black text-[#1e293b] outline-hidden focus:border-white"
+                            aria-label={`${colIdx + 1}단원 문제수`}
+                          />
+                        </div>
+                        <p className="text-center text-[9px] font-black text-white/80">
+                          단원명 · 문제수
+                        </p>
+                      </>
+                    ) : (
+                      <div className="text-center">
+                        <p className="truncate text-xs font-black">{colAnswers[0]?.unitName ?? `${colIdx + 1}단원`}</p>
+                        <p className="mt-0.5 text-[9px] font-bold text-white/80">{colAnswers.length}문항 · 1번부터</p>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className={`${palette.fillBg} text-white text-center font-black text-xs py-1.5`}>
+                    {getDisplayQuestionNumber(colAnswers[0], columnStartIndexes[colIdx])} ~ {getDisplayQuestionNumber(colAnswers[colAnswers.length - 1], columnStartIndexes[colIdx] + colAnswers.length - 1)}
+                  </div>
+                )}
 
                 <div className="divide-y divide-gray-200 flex-1">
                   {colAnswers.map((item, itemIdx) => {
                     const userVal = userAnswers[item.number] ?? "";
                     const resultVal = resultAnswers[item.number] ?? resultAnswers[String(item.number)] ?? "";
                     const isCorrect = resultVal.trim() === item.answer.trim();
-                    const itemGlobalIndex = colIdx * 20 + itemIdx;
+                    const itemGlobalIndex = columnStartIndexes[colIdx] + itemIdx;
                     const isActive = activeIndex === itemGlobalIndex;
                     const questionLocked = isQuestionLocked(item.number);
                     const disabledChoiceSet = getDisabledChoiceSet(item.number);
-                    const showUnitLabel = Boolean(item.isUnitStart && item.unitName) && (mode === "grading" || unitMode);
+                    const showUnitLabel = Boolean(item.isUnitStart && item.unitName) && mode === "grading" && !unitMode;
                     const showUnitBlock = Boolean(item.unitName) && (mode === "grading" || unitMode);
                     const displayQuestionNumber = getDisplayQuestionNumber(item, itemGlobalIndex);
 
