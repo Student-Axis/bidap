@@ -56,6 +56,23 @@ type UserProfile = {
   email?: string | null;
 };
 
+type LearningInsight = {
+  purpose: SheetPurpose;
+  sheetCount: number;
+  questionCount: number;
+  attemptCount: number;
+  correctAttemptCount: number;
+  wrongAttemptCount: number;
+  overallAccuracy: number;
+  choiceAccuracy: number;
+  shortAccuracy: number;
+  abandonRate: number;
+  recoveryRate: number;
+  averageWrongAttempts: number;
+  maxCorrectStreak: number;
+  unitAccuracy: Array<{ name: string; accuracy: number; correct: number; attempts: number }>;
+};
+
 type ScanResult = {
   id?: number;
   title: string;
@@ -175,6 +192,8 @@ export default function DashboardPage() {
   const [sharingSheetId, setSharingSheetId] = useState<number | null>(null);
   const [sharingGroupId, setSharingGroupId] = useState<number | null>(null);
   const [shareDialog, setShareDialog] = useState<{ title: string; url: string } | null>(null);
+  const [learningInsights, setLearningInsights] = useState<LearningInsight[]>([]);
+  const [activeInsightPurpose, setActiveInsightPurpose] = useState<SheetPurpose>("workbook");
   const [groupEditor, setGroupEditor] = useState<{ mode: "create" | "edit"; group?: AnswerSheetGroup } | null>(null);
   const [groupName, setGroupName] = useState("");
   const [selectedGroupSheetIds, setSelectedGroupSheetIds] = useState<number[]>([]);
@@ -372,6 +391,7 @@ export default function DashboardPage() {
       setMySheets(sheets);
       setSheetGroups(groups);
       setProfile(data.profile as UserProfile);
+      setLearningInsights((data.insights ?? []) as LearningInsight[]);
       setIsAdmin(Boolean(data.isAdmin));
       setOfflineMode(false);
       setDashboardError(null);
@@ -613,6 +633,15 @@ export default function DashboardPage() {
     setShareDialog({ title: group.name, url: `${window.location.origin}/shared/group/${group.shareToken}` });
   };
 
+  const handleOpenSheetQr = (sheet: ScanResult, event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!sheet.shareToken) {
+      alert("공유 링크를 찾지 못했습니다. 공유를 해제한 뒤 다시 공유해 주세요.");
+      return;
+    }
+    setShareDialog({ title: sheet.title, url: `${window.location.origin}/shared/${sheet.shareToken}` });
+  };
+
   const handleShare = async (sheet: ScanResult, event: React.MouseEvent) => {
     event.stopPropagation();
     if (!user || !sheet.id || sharingSheetId) return;
@@ -684,6 +713,25 @@ export default function DashboardPage() {
       router.push("/login");
     }
   };
+
+  const activeInsight =
+    learningInsights.find((insight) => insight.purpose === activeInsightPurpose) ??
+    {
+      purpose: activeInsightPurpose,
+      sheetCount: 0,
+      questionCount: 0,
+      attemptCount: 0,
+      correctAttemptCount: 0,
+      wrongAttemptCount: 0,
+      overallAccuracy: 0,
+      choiceAccuracy: 0,
+      shortAccuracy: 0,
+      abandonRate: 0,
+      recoveryRate: 0,
+      averageWrongAttempts: 0,
+      maxCorrectStreak: 0,
+      unitAccuracy: [],
+    };
 
   const renderSheetRow = (sheet: ScanResult) => {
     const answeredCount = getAnsweredCount(sheet);
@@ -770,6 +818,18 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex min-w-0 shrink-0 items-start justify-end gap-1.5">
+            {sheet.isShared && !sheet.importedFromShare && (
+              <button
+                type="button"
+                onClick={(event) => handleOpenSheetQr(sheet, event)}
+                disabled={!sheet.shareToken}
+                aria-label={`${sheet.title} QR 보기`}
+                title="QR"
+                className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#214832] bg-[#eef6e9] text-[#214832] hover:bg-[#dff3e2] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 md:h-8 md:w-8"
+              >
+                <QrCode size={16} />
+              </button>
+            )}
             <button
               type="button"
               onClick={(event) => void handleShare(sheet, event)}
@@ -1289,6 +1349,81 @@ export default function DashboardPage() {
                 </button>
               ))}
             </div>
+
+            <section className="mb-3 border border-[#dfe7de] bg-white p-3 shadow-xs sm:p-4 lg:order-2 lg:mb-[18px] lg:rounded-[18px] lg:border-[#e9ece9] lg:p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-[0.16em] text-[#2d6a46]">Insight</p>
+                  <h2 className="mt-1 text-base font-black text-[#101612]">학습 인사이트</h2>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    ["workbook", "문제집"],
+                    ["exam", "시험"],
+                    ["mock", "모고"],
+                  ].map(([purpose, label]) => (
+                    <button
+                      key={purpose}
+                      type="button"
+                      onClick={() => setActiveInsightPurpose(purpose as SheetPurpose)}
+                      className={`h-9 border px-3 text-xs font-black transition ${
+                        activeInsightPurpose === purpose
+                          ? "border-[#214832] bg-[#214832] text-white"
+                          : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {[
+                  ["전체 정확도", `${activeInsight.overallAccuracy}%`, `${activeInsight.correctAttemptCount}/${activeInsight.attemptCount} 시도`],
+                  ["객관식 정확도", `${activeInsight.choiceAccuracy}%`, "객관식 시도 기준"],
+                  ["주관식 정확도", `${activeInsight.shortAccuracy}%`, "주관식 시도 기준"],
+                  ["오답 복구율", `${activeInsight.recoveryRate}%`, `포기율 ${activeInsight.abandonRate}%`],
+                  ["평균 오답 시도", `${activeInsight.averageWrongAttempts}`, "오답 문항당"],
+                  ["최대 연속 정답", `${activeInsight.maxCorrectStreak}`, "연속 맞춘 시도"],
+                  ["정답지/문항", `${activeInsight.sheetCount}/${activeInsight.questionCount}`, "보유 기준"],
+                  ["오답 시도", `${activeInsight.wrongAttemptCount}`, "누적 오답"],
+                ].map(([label, value, hint]) => (
+                  <div key={label} className="border border-[#e1e7df] bg-[#fbfcfa] p-3">
+                    <p className="text-[10px] font-black text-[#667067]">{label}</p>
+                    <p className="mt-1 text-xl font-black text-[#214832]">{value}</p>
+                    <p className="mt-1 truncate text-[10px] font-bold text-[#8a948c]">{hint}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3 border border-[#edf0ec] bg-[#fbfcfa] p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-black text-[#101612]">단원별 정확도</p>
+                  <p className="text-[10px] font-bold text-[#667067]">{getPurposeLabel(activeInsightPurpose)} 기준</p>
+                </div>
+                {activeInsight.unitAccuracy.length === 0 ? (
+                  <p className="mt-3 text-xs font-bold text-[#8a948c]">아직 단원별 시도 기록이 없습니다.</p>
+                ) : (
+                  <div className="mt-3 grid gap-2">
+                    {activeInsight.unitAccuracy.map((unit) => (
+                      <div key={unit.name} className="grid grid-cols-[minmax(0,1fr)_48px] items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[11px] font-black text-[#17201b]">{unit.name}</span>
+                            <span className="shrink-0 text-[10px] font-bold text-[#667067]">{unit.correct}/{unit.attempts}</span>
+                          </div>
+                          <div className="mt-1 h-2 overflow-hidden bg-[#e5e9e2]">
+                            <div className="h-full bg-[#214832]" style={{ width: `${unit.accuracy}%` }} />
+                          </div>
+                        </div>
+                        <p className="text-right text-xs font-black text-[#214832]">{unit.accuracy}%</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
 
           <div className="min-w-0 border border-[#cfd7cc] bg-white p-2.5 shadow-xs sm:p-4 lg:order-2 lg:rounded-[18px] lg:border-[#e9ece9] lg:p-6 lg:shadow-none">
             <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-3 lg:flex-row lg:items-end lg:justify-between">

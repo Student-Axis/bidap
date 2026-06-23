@@ -2023,11 +2023,12 @@ export async function getAdminStatus(adminEmail: string | null) {
 export async function getDashboardBootstrap(userId: string, email: string | null) {
   await ensureTables();
 
-  const [sheets, groups, profile, adminStatus] = await Promise.all([
+  const [sheets, groups, profile, adminStatus, insights] = await Promise.all([
     getUserSheets(userId),
     getUserSheetGroups(userId),
     getUserProfile(userId, email),
     getAdminStatus(email),
+    getUserLearningInsights(userId),
   ]);
 
   return {
@@ -2035,7 +2036,169 @@ export async function getDashboardBootstrap(userId: string, email: string | null
     groups,
     profile,
     isAdmin: adminStatus.isAdmin,
+    insights,
   };
+}
+
+export async function getUserLearningInsights(userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  const purposes = ["workbook", "exam", "mock"] as const;
+  type InsightPurpose = (typeof purposes)[number];
+  const normalizeInsightPurpose = (value: unknown): InsightPurpose => {
+    const purpose = String(value);
+    return purposes.includes(purpose as InsightPurpose) ? (purpose as InsightPurpose) : "workbook";
+  };
+
+  const [sheetRows, attemptRows] = await Promise.all([
+    sql`
+      SELECT
+        id,
+        answers,
+        CASE
+          WHEN warnings::text LIKE '%모의고사%' THEN 'mock'
+          WHEN warnings::text LIKE '%시험지%' THEN 'exam'
+          WHEN warnings::text LIKE '%문제집%' THEN 'workbook'
+          ELSE COALESCE(purpose, 'workbook')
+        END as purpose
+      FROM answer_sheets
+      WHERE user_id = ${userId}
+    `,
+    sql`
+      SELECT
+        a.sheet_id as "sheetId",
+        a.question_number as "questionNumber",
+        COALESCE(a.is_correct, false) as "isCorrect",
+        a.created_at as "createdAt",
+        CASE
+          WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
+          WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
+          WHEN s.warnings::text LIKE '%문제집%' THEN 'workbook'
+          ELSE COALESCE(s.purpose, 'workbook')
+        END as purpose
+      FROM answer_attempts a
+      JOIN answer_sheets s ON s.id = a.sheet_id
+      WHERE a.user_id = ${userId}
+        AND s.user_id = ${userId}
+      ORDER BY a.created_at ASC, a.id ASC
+    `,
+  ]);
+
+  const answerByKey = new Map<string, StoredAnswer>();
+  const questionTotalByPurpose = new Map<string, number>();
+  const sheetTotalByPurpose = new Map<string, number>();
+
+  for (const sheet of sheetRows) {
+    const purpose = normalizeInsightPurpose(sheet.purpose);
+    const answers = parseStoredAnswers(sheet.answers);
+    sheetTotalByPurpose.set(purpose, (sheetTotalByPurpose.get(purpose) ?? 0) + 1);
+    questionTotalByPurpose.set(purpose, (questionTotalByPurpose.get(purpose) ?? 0) + answers.length);
+    answers.forEach((answer) => {
+      answerByKey.set(`${Number(sheet.id)}:${Number(answer.number)}`, answer);
+    });
+  }
+
+  const buildEmpty = (purpose: string) => ({
+    purpose,
+    sheetCount: sheetTotalByPurpose.get(purpose) ?? 0,
+    questionCount: questionTotalByPurpose.get(purpose) ?? 0,
+    attemptCount: 0,
+    correctAttemptCount: 0,
+    wrongAttemptCount: 0,
+    overallAccuracy: 0,
+    choiceAccuracy: 0,
+    shortAccuracy: 0,
+    abandonRate: 0,
+    recoveryRate: 0,
+    averageWrongAttempts: 0,
+    maxCorrectStreak: 0,
+    unitAccuracy: [] as Array<{ name: string; accuracy: number; correct: number; attempts: number }>,
+  });
+
+  const stats = new Map(purposes.map((purpose) => [purpose, buildEmpty(purpose)]));
+  const kindStats = new Map<string, { attempts: number; correct: number }>();
+  const unitStats = new Map<string, { name: string; attempts: number; correct: number }>();
+  const wrongByQuestion = new Map<string, number>();
+  const recoveredQuestions = new Set<string>();
+  const attemptedQuestionsByPurpose = new Map<string, Set<string>>();
+  const wrongQuestionsByPurpose = new Map<string, Set<string>>();
+  const currentStreakByPurpose = new Map<string, number>();
+
+  for (const attempt of attemptRows) {
+    const purpose = normalizeInsightPurpose(attempt.purpose);
+    const stat = stats.get(purpose) ?? buildEmpty(purpose);
+    const questionKey = `${Number(attempt.sheetId)}:${Number(attempt.questionNumber)}`;
+    const answer = answerByKey.get(questionKey);
+    const kind = answer?.kind === "short" ? "short" : "choice";
+    const unitName = answer?.unitName?.trim() || "전체";
+    const isCorrect = Boolean(attempt.isCorrect);
+
+    stat.attemptCount += 1;
+    if (isCorrect) {
+      stat.correctAttemptCount += 1;
+    } else {
+      stat.wrongAttemptCount += 1;
+    }
+
+    const kindKey = `${purpose}:${kind}`;
+    const nextKind = kindStats.get(kindKey) ?? { attempts: 0, correct: 0 };
+    nextKind.attempts += 1;
+    if (isCorrect) nextKind.correct += 1;
+    kindStats.set(kindKey, nextKind);
+
+    const unitKey = `${purpose}:${unitName}`;
+    const nextUnit = unitStats.get(unitKey) ?? { name: unitName, attempts: 0, correct: 0 };
+    nextUnit.attempts += 1;
+    if (isCorrect) nextUnit.correct += 1;
+    unitStats.set(unitKey, nextUnit);
+
+    const attemptedQuestions = attemptedQuestionsByPurpose.get(purpose) ?? new Set<string>();
+    attemptedQuestions.add(questionKey);
+    attemptedQuestionsByPurpose.set(purpose, attemptedQuestions);
+
+    if (!isCorrect) {
+      wrongByQuestion.set(questionKey, (wrongByQuestion.get(questionKey) ?? 0) + 1);
+      const wrongQuestions = wrongQuestionsByPurpose.get(purpose) ?? new Set<string>();
+      wrongQuestions.add(questionKey);
+      wrongQuestionsByPurpose.set(purpose, wrongQuestions);
+    } else if ((wrongByQuestion.get(questionKey) ?? 0) > 0) {
+      recoveredQuestions.add(questionKey);
+    }
+
+    const currentStreak = isCorrect ? (currentStreakByPurpose.get(purpose) ?? 0) + 1 : 0;
+    currentStreakByPurpose.set(purpose, currentStreak);
+    stat.maxCorrectStreak = Math.max(stat.maxCorrectStreak, currentStreak);
+    stats.set(purpose, stat);
+  }
+
+  return purposes.map((purpose) => {
+    const stat = stats.get(purpose) ?? buildEmpty(purpose);
+    const choice = kindStats.get(`${purpose}:choice`) ?? { attempts: 0, correct: 0 };
+    const short = kindStats.get(`${purpose}:short`) ?? { attempts: 0, correct: 0 };
+    const wrongQuestions = wrongQuestionsByPurpose.get(purpose) ?? new Set<string>();
+    const recoveredCount = Array.from(wrongQuestions).filter((questionKey) => recoveredQuestions.has(questionKey)).length;
+    const totalWrongAttempts = Array.from(wrongQuestions).reduce((sum, questionKey) => sum + (wrongByQuestion.get(questionKey) ?? 0), 0);
+
+    return {
+      ...stat,
+      overallAccuracy: stat.attemptCount > 0 ? Math.round((stat.correctAttemptCount / stat.attemptCount) * 100) : 0,
+      choiceAccuracy: choice.attempts > 0 ? Math.round((choice.correct / choice.attempts) * 100) : 0,
+      shortAccuracy: short.attempts > 0 ? Math.round((short.correct / short.attempts) * 100) : 0,
+      abandonRate: wrongQuestions.size > 0 ? Math.round(((wrongQuestions.size - recoveredCount) / wrongQuestions.size) * 100) : 0,
+      recoveryRate: wrongQuestions.size > 0 ? Math.round((recoveredCount / wrongQuestions.size) * 100) : 0,
+      averageWrongAttempts: wrongQuestions.size > 0 ? Math.round((totalWrongAttempts / wrongQuestions.size) * 10) / 10 : 0,
+      unitAccuracy: Array.from(unitStats.entries())
+        .filter(([key]) => key.startsWith(`${purpose}:`))
+        .map(([, unit]) => ({
+          name: unit.name,
+          accuracy: unit.attempts > 0 ? Math.round((unit.correct / unit.attempts) * 100) : 0,
+          correct: unit.correct,
+          attempts: unit.attempts,
+        }))
+        .sort((left, right) => right.attempts - left.attempts)
+        .slice(0, 6),
+    };
+  });
 }
 
 export async function getAdminSummary(adminEmail: string | null) {
