@@ -56,23 +56,6 @@ type UserProfile = {
   email?: string | null;
 };
 
-type LearningInsight = {
-  purpose: SheetPurpose;
-  sheetCount: number;
-  questionCount: number;
-  attemptCount: number;
-  correctAttemptCount: number;
-  wrongAttemptCount: number;
-  overallAccuracy: number;
-  choiceAccuracy: number;
-  shortAccuracy: number;
-  abandonRate: number;
-  recoveryRate: number;
-  averageWrongAttempts: number;
-  maxCorrectStreak: number;
-  unitAccuracy: Array<{ name: string; accuracy: number; correct: number; attempts: number }>;
-};
-
 type ScanResult = {
   id?: number;
   title: string;
@@ -192,8 +175,6 @@ export default function DashboardPage() {
   const [sharingSheetId, setSharingSheetId] = useState<number | null>(null);
   const [sharingGroupId, setSharingGroupId] = useState<number | null>(null);
   const [shareDialog, setShareDialog] = useState<{ title: string; url: string } | null>(null);
-  const [learningInsights, setLearningInsights] = useState<LearningInsight[]>([]);
-  const [activeInsightPurpose, setActiveInsightPurpose] = useState<SheetPurpose>("workbook");
   const [groupEditor, setGroupEditor] = useState<{ mode: "create" | "edit"; group?: AnswerSheetGroup } | null>(null);
   const [groupName, setGroupName] = useState("");
   const [selectedGroupSheetIds, setSelectedGroupSheetIds] = useState<number[]>([]);
@@ -391,7 +372,6 @@ export default function DashboardPage() {
       setMySheets(sheets);
       setSheetGroups(groups);
       setProfile(data.profile as UserProfile);
-      setLearningInsights((data.insights ?? []) as LearningInsight[]);
       setIsAdmin(Boolean(data.isAdmin));
       setOfflineMode(false);
       setDashboardError(null);
@@ -713,25 +693,6 @@ export default function DashboardPage() {
       router.push("/login");
     }
   };
-
-  const activeInsight =
-    learningInsights.find((insight) => insight.purpose === activeInsightPurpose) ??
-    {
-      purpose: activeInsightPurpose,
-      sheetCount: 0,
-      questionCount: 0,
-      attemptCount: 0,
-      correctAttemptCount: 0,
-      wrongAttemptCount: 0,
-      overallAccuracy: 0,
-      choiceAccuracy: 0,
-      shortAccuracy: 0,
-      abandonRate: 0,
-      recoveryRate: 0,
-      averageWrongAttempts: 0,
-      maxCorrectStreak: 0,
-      unitAccuracy: [],
-    };
 
   const renderSheetRow = (sheet: ScanResult) => {
     const answeredCount = getAnsweredCount(sheet);
@@ -1189,6 +1150,13 @@ export default function DashboardPage() {
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11"></path></svg>
                 스터디 방
               </button>
+              <button
+                onClick={() => router.push("/insights")}
+                className="flex items-center gap-3 rounded-xl bg-transparent px-3.5 py-3 text-[15px] font-semibold text-[#57645a] transition hover:bg-[#f3f5f3] hover:text-[#2d6a46]"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><path d="M8 17V9"></path><path d="M13 17V5"></path><path d="M18 17v-6"></path></svg>
+                학습 인사이트
+              </button>
             </nav>
           </aside>
 
@@ -1295,6 +1263,7 @@ export default function DashboardPage() {
                   { title: "공유 답지 찾기", href: "/shared", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path></svg> },
                   { title: "문제집별 현황", href: "/progress", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><rect x="7" y="11" width="3" height="6"></rect><rect x="13" y="7" width="3" height="10"></rect></svg> },
                   { title: "스터디 방", href: "/rooms", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11"></path></svg> },
+                  { title: "학습 인사이트", href: "/insights", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><path d="M8 17V9"></path><path d="M13 17V5"></path><path d="M18 17v-6"></path></svg> },
                 ].map((chip) => (
                   <button
                     key={chip.href}
@@ -1338,6 +1307,7 @@ export default function DashboardPage() {
                 { title: "공유 답지", href: "/shared", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path></svg> },
                 { title: "문제집 현황", href: "/progress", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><rect x="7" y="11" width="3" height="6"></rect><rect x="13" y="7" width="3" height="10"></rect></svg> },
                 { title: "스터디 방", href: "/rooms", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11"></path></svg> },
+                { title: "학습 인사이트", href: "/insights", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><path d="M8 17V9"></path><path d="M13 17V5"></path><path d="M18 17v-6"></path></svg> },
               ].map((chip) => (
                 <button
                   key={chip.href}
@@ -1349,81 +1319,6 @@ export default function DashboardPage() {
                 </button>
               ))}
             </div>
-
-            <section className="mb-3 border border-[#dfe7de] bg-white p-3 shadow-xs sm:p-4 lg:order-2 lg:mb-[18px] lg:rounded-[18px] lg:border-[#e9ece9] lg:p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div>
-                  <p className="text-[11px] font-black uppercase tracking-[0.16em] text-[#2d6a46]">Insight</p>
-                  <h2 className="mt-1 text-base font-black text-[#101612]">학습 인사이트</h2>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    ["workbook", "문제집"],
-                    ["exam", "시험"],
-                    ["mock", "모고"],
-                  ].map(([purpose, label]) => (
-                    <button
-                      key={purpose}
-                      type="button"
-                      onClick={() => setActiveInsightPurpose(purpose as SheetPurpose)}
-                      className={`h-9 border px-3 text-xs font-black transition ${
-                        activeInsightPurpose === purpose
-                          ? "border-[#214832] bg-[#214832] text-white"
-                          : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                {[
-                  ["전체 정확도", `${activeInsight.overallAccuracy}%`, `${activeInsight.correctAttemptCount}/${activeInsight.attemptCount} 시도`],
-                  ["객관식 정확도", `${activeInsight.choiceAccuracy}%`, "객관식 시도 기준"],
-                  ["주관식 정확도", `${activeInsight.shortAccuracy}%`, "주관식 시도 기준"],
-                  ["오답 복구율", `${activeInsight.recoveryRate}%`, `포기율 ${activeInsight.abandonRate}%`],
-                  ["평균 오답 시도", `${activeInsight.averageWrongAttempts}`, "오답 문항당"],
-                  ["최대 연속 정답", `${activeInsight.maxCorrectStreak}`, "연속 맞춘 시도"],
-                  ["정답지/문항", `${activeInsight.sheetCount}/${activeInsight.questionCount}`, "보유 기준"],
-                  ["오답 시도", `${activeInsight.wrongAttemptCount}`, "누적 오답"],
-                ].map(([label, value, hint]) => (
-                  <div key={label} className="border border-[#e1e7df] bg-[#fbfcfa] p-3">
-                    <p className="text-[10px] font-black text-[#667067]">{label}</p>
-                    <p className="mt-1 text-xl font-black text-[#214832]">{value}</p>
-                    <p className="mt-1 truncate text-[10px] font-bold text-[#8a948c]">{hint}</p>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-3 border border-[#edf0ec] bg-[#fbfcfa] p-3">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs font-black text-[#101612]">단원별 정확도</p>
-                  <p className="text-[10px] font-bold text-[#667067]">{getPurposeLabel(activeInsightPurpose)} 기준</p>
-                </div>
-                {activeInsight.unitAccuracy.length === 0 ? (
-                  <p className="mt-3 text-xs font-bold text-[#8a948c]">아직 단원별 시도 기록이 없습니다.</p>
-                ) : (
-                  <div className="mt-3 grid gap-2">
-                    {activeInsight.unitAccuracy.map((unit) => (
-                      <div key={unit.name} className="grid grid-cols-[minmax(0,1fr)_48px] items-center gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[11px] font-black text-[#17201b]">{unit.name}</span>
-                            <span className="shrink-0 text-[10px] font-bold text-[#667067]">{unit.correct}/{unit.attempts}</span>
-                          </div>
-                          <div className="mt-1 h-2 overflow-hidden bg-[#e5e9e2]">
-                            <div className="h-full bg-[#214832]" style={{ width: `${unit.accuracy}%` }} />
-                          </div>
-                        </div>
-                        <p className="text-right text-xs font-black text-[#214832]">{unit.accuracy}%</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
 
           <div className="min-w-0 border border-[#cfd7cc] bg-white p-2.5 shadow-xs sm:p-4 lg:order-2 lg:rounded-[18px] lg:border-[#e9ece9] lg:p-6 lg:shadow-none">
             <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-3 lg:flex-row lg:items-end lg:justify-between">
