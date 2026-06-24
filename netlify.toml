@@ -1,5 +1,8 @@
 # Keep Firebase Auth popup/redirect helpers on the same origin as the app.
 # This avoids browser storage partitioning failures on mobile browsers.
+[build.environment]
+  NODE_VERSION = "20"
+
 [[redirects]]
   from = "/__/auth/*"
   to = "https://bidap-75400.firebaseapp.com/__/auth/:splat"
