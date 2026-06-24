@@ -2023,12 +2023,11 @@ export async function getAdminStatus(adminEmail: string | null) {
 export async function getDashboardBootstrap(userId: string, email: string | null) {
   await ensureTables();
 
-  const [sheets, groups, profile, adminStatus, insights] = await Promise.all([
+  const [sheets, groups, profile, adminStatus] = await Promise.all([
     getUserSheets(userId),
     getUserSheetGroups(userId),
     getUserProfile(userId, email),
     getAdminStatus(email),
-    getUserLearningInsights(userId),
   ]);
 
   return {
@@ -2036,7 +2035,6 @@ export async function getDashboardBootstrap(userId: string, email: string | null
     groups,
     profile,
     isAdmin: adminStatus.isAdmin,
-    insights,
   };
 }
 
