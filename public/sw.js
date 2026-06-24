@@ -1,8 +1,5 @@
-const CACHE_NAME = "bidap-pwa-v0.0.3";
-const APP_SHELL = "/";
+const CACHE_NAME = "bidap-pwa-v0.0.4";
 const STATIC_ASSETS = [
-  APP_SHELL,
-  "/login",
   "/manifest.webmanifest",
   "/icon.svg",
   "/icon-192.png",
@@ -41,23 +38,8 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
-        .then((networkResponse) => {
-          const responseForCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(request, responseForCache);
-            if (url.pathname === "/" || url.pathname === "/login") {
-              cache.put(url.pathname, networkResponse.clone());
-            }
-          });
-          return networkResponse;
-        })
+        .then((networkResponse) => networkResponse)
         .catch(async () => {
-          const cachedPage = await caches.match(request);
-          if (cachedPage) return cachedPage;
-
-          const cachedShell = await caches.match(APP_SHELL);
-          if (cachedShell) return cachedShell;
-
           return new Response("BIDAP offline cache is not ready yet.", {
             status: 503,
             headers: { "Content-Type": "text/plain; charset=utf-8" },
