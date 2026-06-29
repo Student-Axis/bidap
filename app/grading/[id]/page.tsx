@@ -79,6 +79,7 @@ const BLACK_OMR_THEME = {
 };
 
 const EMPTY_ANSWERS: ExtractedAnswer[] = [];
+const WORKBOOK_CORRECT_ADVANCE_DELAY_MS = 1000;
 
 function detectScorePreset(title: string, subject: string, count: number): ScorePreset {
   const text = `${title} ${subject}`.toLowerCase();
@@ -782,27 +783,21 @@ export default function GradingPage() {
     });
   };
 
-  const scheduleWorkbookAutoAdvance = (
-    questionNumber: number,
-    value: string,
+  const scheduleWorkbookCorrectAdvance = (
+    currentIndex: number,
     nextAnswers: Record<string | number, string>,
     nextSubmitted: Record<string | number, boolean>,
   ) => {
     clearWorkbookAutoAdvanceTimer();
-    if (studyMode !== "workbook" || !value.trim() || answersList.length === 0) {
-      return;
-    }
-
-    const currentIndex = answersList.findIndex((item) => item.number === questionNumber);
-    if (currentIndex < 0 || currentIndex >= answersList.length - 1) {
+    if (studyMode !== "workbook" || currentIndex < 0 || currentIndex >= answersList.length - 1) {
       return;
     }
 
     workbookAutoAdvanceTimerRef.current = window.setTimeout(() => {
       const nextUnsolved = findNextWorkbookUnsolvedIndex(currentIndex, nextAnswers, nextSubmitted);
-      moveToWorkbookIndex(nextUnsolved >= 0 ? nextUnsolved : currentIndex + 1);
       workbookAutoAdvanceTimerRef.current = null;
-    }, 1000);
+      moveToWorkbookIndex(nextUnsolved >= 0 ? nextUnsolved : currentIndex + 1);
+    }, WORKBOOK_CORRECT_ADVANCE_DELAY_MS);
   };
 
   const moveToOmrMobileIndex = (nextIndex: number) => {
@@ -827,7 +822,6 @@ export default function GradingPage() {
     if (studyMode === "workbook") {
       const nextSubmitted = { ...workbookSubmitted, [num]: false };
       setWorkbookSubmitted(nextSubmitted);
-      scheduleWorkbookAutoAdvance(num, val, next, nextSubmitted);
     }
     const nextGradedState = studyMode === "workbook" ? workbookStats.complete : false;
     void syncProgress(next, nextGradedState);
@@ -860,6 +854,7 @@ export default function GradingPage() {
 
   const submitWorkbookAnswer = () => {
     if (!currentWorkbookItem || !user || !activeSheet?.id) return;
+    clearWorkbookAutoAdvanceTimer();
     const sheetId = activeSheet.id;
     if (currentWorkbookSubmitted) return;
     if (currentWorkbookAnswerBlocked) return;
@@ -918,12 +913,7 @@ export default function GradingPage() {
       });
 
     if (isCorrectNow && workbookIndex < answersList.length - 1) {
-      const nextIndex = findNextWorkbookUnsolvedIndex(workbookIndex, nextAnswers, nextSubmitted);
-      if (nextIndex >= 0) {
-        window.setTimeout(() => {
-          moveToWorkbookIndex(nextIndex);
-        }, 1000);
-      }
+      scheduleWorkbookCorrectAdvance(workbookIndex, nextAnswers, nextSubmitted);
     }
   };
 

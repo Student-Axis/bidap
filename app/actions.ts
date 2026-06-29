@@ -5,7 +5,7 @@ import { neon } from "@neondatabase/serverless";
 
 const databaseUrl = process.env.DATABASE_URL;
 let ensureTablesPromise: Promise<void> | null = null;
-const SCHEMA_VERSION = "2026-06-21-shared-popularity-v1";
+const SCHEMA_VERSION = "2026-06-29-shared-hidden-v1";
 
 type StoredAnswer = {
   number: number;
@@ -342,6 +342,7 @@ async function setupTables() {
       share_token VARCHAR(64),
       share_blocked BOOLEAN DEFAULT FALSE,
       imported_from_share BOOLEAN DEFAULT FALSE,
+      shared_hidden BOOLEAN DEFAULT FALSE,
       source_sheet_id INTEGER,
       shared_view_count INTEGER DEFAULT 0,
       shared_solve_count INTEGER DEFAULT 0,
@@ -408,6 +409,11 @@ async function setupTables() {
 
   await sql`
     ALTER TABLE answer_sheets
+    ADD COLUMN IF NOT EXISTS shared_hidden BOOLEAN DEFAULT FALSE;
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheets
     ADD COLUMN IF NOT EXISTS source_sheet_id INTEGER;
   `;
 
@@ -468,6 +474,7 @@ async function setupTables() {
       share_token VARCHAR(64),
       share_blocked BOOLEAN DEFAULT FALSE,
       imported_from_share BOOLEAN DEFAULT FALSE,
+      shared_hidden BOOLEAN DEFAULT FALSE,
       shared_at TIMESTAMP,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT fk_sheet_group_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -484,6 +491,11 @@ async function setupTables() {
       CONSTRAINT fk_sheet_group_item_group FOREIGN KEY (group_id) REFERENCES answer_sheet_groups(id) ON DELETE CASCADE,
       CONSTRAINT fk_sheet_group_item_sheet FOREIGN KEY (sheet_id) REFERENCES answer_sheets(id) ON DELETE CASCADE
     );
+  `;
+
+  await sql`
+    ALTER TABLE answer_sheet_groups
+    ADD COLUMN IF NOT EXISTS shared_hidden BOOLEAN DEFAULT FALSE;
   `;
 
   await sql`
@@ -911,6 +923,7 @@ export async function getUserSheets(userId: string) {
       s.share_token as "shareToken",
       COALESCE(s.share_blocked, false) as "shareBlocked",
       COALESCE(s.imported_from_share, false) as "importedFromShare",
+      COALESCE(s.shared_hidden, false) as "sharedHidden",
       COALESCE(s.shared_view_count, 0)::int as "sharedViewCount",
       COALESCE(s.shared_solve_count, 0)::int as "sharedSolveCount",
       s.shared_at as "sharedAt",
@@ -962,6 +975,7 @@ export async function getUserSheetGroups(userId: string) {
       g.share_token as "shareToken",
       COALESCE(g.share_blocked, false) as "shareBlocked",
       COALESCE(g.imported_from_share, false) as "importedFromShare",
+      COALESCE(g.shared_hidden, false) as "sharedHidden",
       g.shared_at as "sharedAt",
       g.created_at as "createdAt",
       COALESCE(
@@ -974,6 +988,7 @@ export async function getUserSheetGroups(userId: string) {
             'purpose', COALESCE(s.purpose, 'workbook'),
             'isShared', COALESCE(s.is_shared, false),
             'importedFromShare', COALESCE(s.imported_from_share, false),
+            'sharedHidden', COALESCE(s.shared_hidden, false),
             'userAnswers', p.user_answers,
             'isGraded', COALESCE(p.is_graded, false)
           )
@@ -1132,6 +1147,7 @@ export async function getAccessibleSheet(userId: string, sheetId: number) {
       s.share_token as "shareToken",
       COALESCE(s.share_blocked, false) as "shareBlocked",
       COALESCE(s.imported_from_share, false) as "importedFromShare",
+      COALESCE(s.shared_hidden, false) as "sharedHidden",
       s.shared_at as "sharedAt",
       s.user_id as "userId",
       s.created_at as "createdAt",
@@ -1569,7 +1585,8 @@ export async function shareAnswerSheet(sheetId: number, userId: string) {
     SET
       is_shared = TRUE,
       share_token = COALESCE(share_token, ${token}),
-      shared_at = COALESCE(shared_at, CURRENT_TIMESTAMP)
+      shared_at = COALESCE(shared_at, CURRENT_TIMESTAMP),
+      shared_hidden = FALSE
     WHERE id = ${sheetId}
       AND user_id = ${userId}
       AND COALESCE(share_blocked, false) = false
@@ -1593,6 +1610,7 @@ export async function unshareAnswerSheet(sheetId: number, userId: string) {
     SET
       is_shared = FALSE,
       share_token = NULL,
+      shared_hidden = FALSE,
       shared_at = NULL
     WHERE id = ${sheetId} AND user_id = ${userId}
     RETURNING id
@@ -1605,6 +1623,27 @@ export async function unshareAnswerSheet(sheetId: number, userId: string) {
   return { success: true };
 }
 
+export async function setAnswerSheetSharedHidden(sheetId: number, userId: string, hidden: boolean) {
+  await ensureTables();
+  const sql = getDb();
+
+  const result = await sql`
+    UPDATE answer_sheets
+    SET shared_hidden = ${hidden}
+    WHERE id = ${sheetId}
+      AND user_id = ${userId}
+      AND COALESCE(is_shared, false) = true
+      AND COALESCE(imported_from_share, false) = false
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("숨김 처리할 공유 정답지를 찾지 못했거나 권한이 없습니다.");
+  }
+
+  return { success: true, hidden };
+}
+
 export async function shareAnswerSheetGroup(groupId: number, userId: string) {
   await ensureTables();
   const sql = getDb();
@@ -1615,7 +1654,8 @@ export async function shareAnswerSheetGroup(groupId: number, userId: string) {
     SET
       is_shared = TRUE,
       share_token = COALESCE(g.share_token, ${token}),
-      shared_at = COALESCE(g.shared_at, CURRENT_TIMESTAMP)
+      shared_at = COALESCE(g.shared_at, CURRENT_TIMESTAMP),
+      shared_hidden = FALSE
     WHERE g.id = ${groupId}
       AND g.user_id = ${userId}
       AND COALESCE(g.share_blocked, false) = false
@@ -1651,6 +1691,7 @@ export async function unshareAnswerSheetGroup(groupId: number, userId: string) {
     SET
       is_shared = FALSE,
       share_token = NULL,
+      shared_hidden = FALSE,
       shared_at = NULL
     WHERE id = ${groupId} AND user_id = ${userId}
     RETURNING id
@@ -1661,6 +1702,27 @@ export async function unshareAnswerSheetGroup(groupId: number, userId: string) {
   }
 
   return { success: true };
+}
+
+export async function setAnswerSheetGroupSharedHidden(groupId: number, userId: string, hidden: boolean) {
+  await ensureTables();
+  const sql = getDb();
+
+  const result = await sql`
+    UPDATE answer_sheet_groups
+    SET shared_hidden = ${hidden}
+    WHERE id = ${groupId}
+      AND user_id = ${userId}
+      AND COALESCE(is_shared, false) = true
+      AND COALESCE(imported_from_share, false) = false
+    RETURNING id
+  `;
+
+  if (result.length === 0) {
+    throw new Error("숨김 처리할 공유 그룹을 찾지 못했거나 권한이 없습니다.");
+  }
+
+  return { success: true, hidden };
 }
 
 export async function getSharedSheets(query = "", ownerUserId?: string | null) {

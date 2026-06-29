@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { Loader2, Pencil, QrCode, Share2, Trash2, Unlink, X } from "lucide-react";
+import { Eye, EyeOff, Loader2, Pencil, QrCode, Share2, Trash2, Unlink, X } from "lucide-react";
 import BidapSkeleton from "@/components/BidapSkeleton";
 import {
   deleteOfflineSheet,
@@ -26,6 +26,8 @@ import {
   unshareAnswerSheet,
   shareAnswerSheetGroup,
   unshareAnswerSheetGroup,
+  setAnswerSheetSharedHidden,
+  setAnswerSheetGroupSharedHidden,
   deleteAnswerSheet,
 } from "@/app/actions";
 
@@ -47,7 +49,7 @@ type ExtractedAnswer = {
 
 type SheetPurpose = "workbook" | "mock" | "exam";
 type SheetBucket = "active" | "wrong" | "new" | "done";
-type ShareBucket = "sharedMine" | "sharedReceived";
+type ShareBucket = "sharedMine" | "sharedReceived" | "sharedHidden";
 type StatusFilter = "all" | SheetBucket | ShareBucket;
 type PurposeFilter = "all" | SheetPurpose;
 
@@ -71,6 +73,7 @@ type ScanResult = {
   shareToken?: string | null;
   shareBlocked?: boolean;
   importedFromShare?: boolean;
+  sharedHidden?: boolean;
   sharedViewCount?: number;
   sharedSolveCount?: number;
 };
@@ -83,6 +86,7 @@ type AnswerSheetGroup = {
   shareToken?: string | null;
   shareBlocked?: boolean;
   importedFromShare?: boolean;
+  sharedHidden?: boolean;
 };
 
 function getAnsweredCount(sheet: ScanResult) {
@@ -174,6 +178,8 @@ export default function DashboardPage() {
   const [deletingGroupId, setDeletingGroupId] = useState<number | null>(null);
   const [sharingSheetId, setSharingSheetId] = useState<number | null>(null);
   const [sharingGroupId, setSharingGroupId] = useState<number | null>(null);
+  const [hidingSheetId, setHidingSheetId] = useState<number | null>(null);
+  const [hidingGroupId, setHidingGroupId] = useState<number | null>(null);
   const [shareDialog, setShareDialog] = useState<{ title: string; url: string } | null>(null);
   const [groupEditor, setGroupEditor] = useState<{ mode: "create" | "edit"; group?: AnswerSheetGroup } | null>(null);
   const [groupName, setGroupName] = useState("");
@@ -202,7 +208,14 @@ export default function DashboardPage() {
     const query = searchQuery.trim().toLowerCase();
 
     return mySheets.filter((sheet) => {
-      if (sheet.id !== undefined && groupedSheetIds.has(sheet.id)) {
+      const isSharedMine = Boolean(sheet.isShared && !sheet.importedFromShare);
+      const isHiddenShared = Boolean(isSharedMine && sheet.sharedHidden);
+
+      if (statusFilter !== "sharedHidden" && isHiddenShared) {
+        return false;
+      }
+
+      if (statusFilter !== "sharedHidden" && sheet.id !== undefined && groupedSheetIds.has(sheet.id)) {
         return false;
       }
 
@@ -223,6 +236,7 @@ export default function DashboardPage() {
         purpose,
         bucketLabel,
         sheet.isShared ? "내가 공유한 정답지 공유중 QR 링크" : "",
+        isHiddenShared ? "숨긴 공유 정답지" : "",
         sheet.importedFromShare ? "공유 받은 정답지 가져온 답지 공유불가" : "",
         `${sheet.answers.length}문항`,
         ...(sheet.warnings ?? []),
@@ -233,10 +247,12 @@ export default function DashboardPage() {
       const matchesSearch = query === "" || searchableText.includes(query);
       const matchesStatus =
         statusFilter === "all" ||
-        (statusFilter === "sharedMine" && Boolean(sheet.isShared && !sheet.importedFromShare)) ||
+        (statusFilter === "sharedMine" && isSharedMine) ||
         (statusFilter === "sharedReceived" && Boolean(sheet.importedFromShare)) ||
+        (statusFilter === "sharedHidden" && isHiddenShared) ||
         (statusFilter !== "sharedMine" &&
           statusFilter !== "sharedReceived" &&
+          statusFilter !== "sharedHidden" &&
           !sheet.importedFromShare &&
           bucket === statusFilter);
       const matchesPurpose = purposeFilter === "all" || purpose === purposeFilter;
@@ -251,18 +267,26 @@ export default function DashboardPage() {
     const query = searchQuery.trim().toLowerCase();
     return sheetGroups.filter((group) => {
       const groupSheets = group.sheets ?? [];
+      const isSharedMine = Boolean(group.isShared && !group.importedFromShare);
+      const isHiddenShared = Boolean(isSharedMine && group.sharedHidden);
+      if (statusFilter !== "sharedHidden" && isHiddenShared) {
+        return false;
+      }
       const purposeMatch =
         purposeFilter === "all" || groupSheets.some((sheet) => (sheet.purpose ?? "workbook") === purposeFilter);
       const statusMatch =
         statusFilter === "all" ||
-        (statusFilter === "sharedMine" && Boolean(group.isShared && !group.importedFromShare)) ||
+        (statusFilter === "sharedMine" && isSharedMine) ||
         (statusFilter === "sharedReceived" && Boolean(group.importedFromShare)) ||
+        (statusFilter === "sharedHidden" && isHiddenShared) ||
         (statusFilter !== "sharedMine" &&
           statusFilter !== "sharedReceived" &&
+          statusFilter !== "sharedHidden" &&
           groupSheets.some((sheet) => !sheet.importedFromShare && getBucket(sheet) === statusFilter));
       const searchableText = [
         group.name,
         group.isShared ? "공유중 그룹 QR 링크" : "",
+        isHiddenShared ? "숨긴 공유 그룹" : "",
         group.importedFromShare ? "공유 받은 그룹" : "",
         ...groupSheets.flatMap((sheet) => [sheet.title, sheet.pageLabel, getPurposeLabel(sheet.purpose)]),
       ]
@@ -573,7 +597,7 @@ export default function DashboardPage() {
         await unshareAnswerSheetGroup(group.id, user.uid);
         setSheetGroups((prev) => {
           const nextGroups = prev.map((item) =>
-            item.id === group.id ? { ...item, isShared: false, shareToken: null } : item,
+            item.id === group.id ? { ...item, isShared: false, shareToken: null, sharedHidden: false } : item,
           );
           saveOfflineGroups(user.uid, nextGroups);
           return nextGroups;
@@ -593,7 +617,9 @@ export default function DashboardPage() {
       const shareToken = String(result.shareToken);
       const shareUrl = `${window.location.origin}/shared/group/${shareToken}`;
       setSheetGroups((prev) => {
-        const nextGroups = prev.map((item) => (item.id === group.id ? { ...item, isShared: true, shareToken } : item));
+        const nextGroups = prev.map((item) =>
+          item.id === group.id ? { ...item, isShared: true, shareToken, sharedHidden: false } : item,
+        );
         saveOfflineGroups(user.uid, nextGroups);
         return nextGroups;
       });
@@ -622,6 +648,59 @@ export default function DashboardPage() {
     setShareDialog({ title: sheet.title, url: `${window.location.origin}/shared/${sheet.shareToken}` });
   };
 
+  const handleToggleSheetHidden = async (sheet: ScanResult, event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!user || !sheet.id || hidingSheetId) return;
+    if (!sheet.isShared || sheet.importedFromShare) return;
+
+    const nextHidden = !sheet.sharedHidden;
+    setHidingSheetId(sheet.id);
+    try {
+      await setAnswerSheetSharedHidden(sheet.id, user.uid, nextHidden);
+      setMySheets((prev) => {
+        const next = prev.map((item) => (item.id === sheet.id ? { ...item, sharedHidden: nextHidden } : item));
+        persistSheetCache(user.uid, next);
+        return next;
+      });
+      setSheetGroups((prev) => {
+        const nextGroups = updateGroupSheets(prev, (item) =>
+          item.id === sheet.id ? { ...item, sharedHidden: nextHidden } : item,
+        );
+        saveOfflineGroups(user.uid, nextGroups);
+        return nextGroups;
+      });
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "공유 정답지 숨김 처리 중 오류가 발생했습니다.");
+    } finally {
+      setHidingSheetId(null);
+    }
+  };
+
+  const handleToggleGroupHidden = async (group: AnswerSheetGroup, event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!user || hidingGroupId) return;
+    if (!group.isShared || group.importedFromShare) return;
+
+    const nextHidden = !group.sharedHidden;
+    setHidingGroupId(group.id);
+    try {
+      await setAnswerSheetGroupSharedHidden(group.id, user.uid, nextHidden);
+      setSheetGroups((prev) => {
+        const nextGroups = prev.map((item) =>
+          item.id === group.id ? { ...item, sharedHidden: nextHidden } : item,
+        );
+        saveOfflineGroups(user.uid, nextGroups);
+        return nextGroups;
+      });
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "공유 그룹 숨김 처리 중 오류가 발생했습니다.");
+    } finally {
+      setHidingGroupId(null);
+    }
+  };
+
   const handleShare = async (sheet: ScanResult, event: React.MouseEvent) => {
     event.stopPropagation();
     if (!user || !sheet.id || sharingSheetId) return;
@@ -637,14 +716,14 @@ export default function DashboardPage() {
         await unshareAnswerSheet(sheet.id, user.uid);
         setMySheets((prev) => {
           const next = prev.map((item) =>
-            item.id === sheet.id ? { ...item, isShared: false, shareToken: null } : item,
+            item.id === sheet.id ? { ...item, isShared: false, shareToken: null, sharedHidden: false } : item,
           );
           persistSheetCache(user.uid, next);
           return next;
         });
         setSheetGroups((prev) => {
           const nextGroups = updateGroupSheets(prev, (item) =>
-            item.id === sheet.id ? { ...item, isShared: false, shareToken: null } : item,
+            item.id === sheet.id ? { ...item, isShared: false, shareToken: null, sharedHidden: false } : item,
           );
           saveOfflineGroups(user.uid, nextGroups);
           return nextGroups;
@@ -665,14 +744,14 @@ export default function DashboardPage() {
       const shareUrl = `${window.location.origin}/shared/${shareToken}`;
       setMySheets((prev) => {
         const next = prev.map((item) =>
-          item.id === sheet.id ? { ...item, isShared: true, shareToken } : item,
+          item.id === sheet.id ? { ...item, isShared: true, shareToken, sharedHidden: false } : item,
         );
         persistSheetCache(user.uid, next);
         return next;
       });
       setSheetGroups((prev) => {
         const nextGroups = updateGroupSheets(prev, (item) =>
-          item.id === sheet.id ? { ...item, isShared: true, shareToken } : item,
+          item.id === sheet.id ? { ...item, isShared: true, shareToken, sharedHidden: false } : item,
         );
         saveOfflineGroups(user.uid, nextGroups);
         return nextGroups;
@@ -779,6 +858,24 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex min-w-0 shrink-0 items-start justify-end gap-1.5">
+            {sheet.isShared && !sheet.importedFromShare && (
+              <button
+                type="button"
+                onClick={(event) => void handleToggleSheetHidden(sheet, event)}
+                disabled={hidingSheetId === sheet.id}
+                aria-label={sheet.sharedHidden ? `${sheet.title} 다시 표시` : `${sheet.title} 숨기기`}
+                title={sheet.sharedHidden ? "다시 표시" : "숨기기"}
+                className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#cfd7cc] bg-white text-[#566158] hover:bg-[#f1f4ef] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+              >
+                {hidingSheetId === sheet.id ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : sheet.sharedHidden ? (
+                  <Eye size={16} />
+                ) : (
+                  <EyeOff size={16} />
+                )}
+              </button>
+            )}
             {sheet.isShared && !sheet.importedFromShare && (
               <button
                 type="button"
@@ -922,8 +1019,14 @@ export default function DashboardPage() {
   };
 
   const renderGroupRow = (group: AnswerSheetGroup) => {
-    const canShare = !group.importedFromShare && !group.sheets.some((sheet) => sheet.importedFromShare);
     const isExpanded = expandedGroupIds.includes(group.id);
+    const groupSheets = group.sheets ?? [];
+    const canShare = !group.importedFromShare && !groupSheets.some((sheet) => sheet.importedFromShare);
+    const visibleGroupSheets =
+      statusFilter === "sharedHidden"
+        ? groupSheets
+        : groupSheets.filter((sheet) => !(sheet.isShared && !sheet.importedFromShare && sheet.sharedHidden));
+    const hiddenGroupSheetCount = groupSheets.length - visibleGroupSheets.length;
 
     return (
       <div key={`group-${group.id}`} className="border-b border-[#edf0ec] px-2.5 py-3 last:border-b-0 sm:px-3 sm:py-3.5">
@@ -937,7 +1040,7 @@ export default function DashboardPage() {
                     그룹
                   </span>
                   <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
-                    {group.sheets.length}개
+                    {groupSheets.length}개
                   </span>
                   {group.importedFromShare && (
                     <span className="shrink-0 border border-[#dfe4dc] bg-white px-1.5 py-0.5 text-[10px] font-black text-[#667067]">
@@ -946,7 +1049,11 @@ export default function DashboardPage() {
                   )}
                 </div>
                 <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
-                  {group.sheets.length > 0 ? "포함된 정답지는 자세히에서 확인" : "정답지 없음"}
+                  {groupSheets.length > 0
+                    ? hiddenGroupSheetCount > 0
+                      ? `포함된 정답지 ${hiddenGroupSheetCount}개 숨김`
+                      : "포함된 정답지는 자세히에서 확인"
+                    : "정답지 없음"}
                 </p>
               </div>
               {group.isShared && (
@@ -969,6 +1076,24 @@ export default function DashboardPage() {
             </button>
             {group.isShared ? (
               <>
+                {!group.importedFromShare && (
+                  <button
+                    type="button"
+                    onClick={(event) => void handleToggleGroupHidden(group, event)}
+                    disabled={hidingGroupId === group.id}
+                    aria-label={group.sharedHidden ? `${group.name} 다시 표시` : `${group.name} 숨기기`}
+                    title={group.sharedHidden ? "다시 표시" : "숨기기"}
+                    className="flex h-10 w-10 items-center justify-center border border-[#cfd7cc] bg-white text-[#566158] hover:bg-[#f1f4ef] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+                  >
+                    {hidingGroupId === group.id ? (
+                      <Loader2 size={16} className="animate-spin" />
+                    ) : group.sharedHidden ? (
+                      <Eye size={16} />
+                    ) : (
+                      <EyeOff size={16} />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(event) => handleOpenGroupQr(group, event)}
@@ -1025,11 +1150,13 @@ export default function DashboardPage() {
 
         {isExpanded && (
           <div className="mt-3 border-t border-[#edf0ec] pt-3">
-            {group.sheets.length === 0 ? (
-              <p className="text-xs font-bold text-[#8a948c]">그룹에 포함된 정답지가 없습니다.</p>
+            {visibleGroupSheets.length === 0 ? (
+              <p className="text-xs font-bold text-[#8a948c]">
+                {groupSheets.length > 0 ? "표시할 정답지가 없습니다." : "그룹에 포함된 정답지가 없습니다."}
+              </p>
             ) : (
               <div className="divide-y divide-[#edf0ec] border border-[#dfe4dc] bg-white">
-                {group.sheets.map((sheet) => renderSheetRow(sheet))}
+                {visibleGroupSheets.map((sheet) => renderSheetRow(sheet))}
               </div>
             )}
           </div>
@@ -1354,6 +1481,7 @@ export default function DashboardPage() {
                   <option value="done">푼 문제</option>
                   <option value="sharedMine">내가 공유한 정답지</option>
                   <option value="sharedReceived">공유 받은 정답지</option>
+                  <option value="sharedHidden">숨긴 공유</option>
                 </select>
 
                 <select
@@ -1407,7 +1535,7 @@ export default function DashboardPage() {
       )}
       {groupEditor && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-3 py-4 sm:py-6"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 px-3 py-4 sm:py-6"
           role="dialog"
           aria-modal="true"
           onClick={closeGroupEditor}
@@ -1539,7 +1667,7 @@ export default function DashboardPage() {
       )}
       {shareDialog && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-3 py-6"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 px-3 py-6"
           role="dialog"
           aria-modal="true"
           onClick={() => setShareDialog(null)}
