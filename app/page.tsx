@@ -180,6 +180,7 @@ export default function DashboardPage() {
   const [sharingGroupId, setSharingGroupId] = useState<number | null>(null);
   const [hidingSheetId, setHidingSheetId] = useState<number | null>(null);
   const [hidingGroupId, setHidingGroupId] = useState<number | null>(null);
+  const [hidingSharedBulk, setHidingSharedBulk] = useState(false);
   const [shareDialog, setShareDialog] = useState<{ title: string; url: string } | null>(null);
   const [groupEditor, setGroupEditor] = useState<{ mode: "create" | "edit"; group?: AnswerSheetGroup } | null>(null);
   const [groupName, setGroupName] = useState("");
@@ -330,6 +331,28 @@ export default function DashboardPage() {
   );
   const allVisibleGroupSheetsSelected =
     visibleGroupSheetIds.length > 0 && visibleGroupSheetIds.every((id) => selectedGroupSheetIds.includes(id));
+  const sharedSheetsToHide = useMemo(
+    () =>
+      mySheets.filter(
+        (sheet) =>
+          sheet.id !== undefined &&
+          sheet.isShared &&
+          !sheet.importedFromShare &&
+          !sheet.sharedHidden,
+      ),
+    [mySheets],
+  );
+  const sharedGroupsToHide = useMemo(
+    () =>
+      sheetGroups.filter(
+        (group) =>
+          group.isShared &&
+          !group.importedFromShare &&
+          !group.sharedHidden,
+      ),
+    [sheetGroups],
+  );
+  const sharedItemHideCount = sharedSheetsToHide.length + sharedGroupsToHide.length;
 
   const loadUserSheets = useCallback(async (uid: string, useCache = true) => {
     let hydratedFromCache = false;
@@ -698,6 +721,50 @@ export default function DashboardPage() {
       alert(error instanceof Error ? error.message : "공유 그룹 숨김 처리 중 오류가 발생했습니다.");
     } finally {
       setHidingGroupId(null);
+    }
+  };
+
+  const handleHideSharedItems = async () => {
+    if (!user || hidingSharedBulk || sharedItemHideCount === 0) return;
+
+    setHidingSharedBulk(true);
+    try {
+      await Promise.all([
+        ...sharedSheetsToHide.map((sheet) =>
+          setAnswerSheetSharedHidden(sheet.id as number, user.uid, true),
+        ),
+        ...sharedGroupsToHide.map((group) =>
+          setAnswerSheetGroupSharedHidden(group.id, user.uid, true),
+        ),
+      ]);
+
+      setMySheets((prev) => {
+        const hiddenSheetIds = new Set(sharedSheetsToHide.map((sheet) => sheet.id));
+        const next = prev.map((sheet) =>
+          hiddenSheetIds.has(sheet.id) ? { ...sheet, sharedHidden: true } : sheet,
+        );
+        persistSheetCache(user.uid, next);
+        return next;
+      });
+      setSheetGroups((prev) => {
+        const hiddenSheetIds = new Set(sharedSheetsToHide.map((sheet) => sheet.id));
+        const hiddenGroupIds = new Set(sharedGroupsToHide.map((group) => group.id));
+        const nextGroups = prev.map((group) => ({
+          ...group,
+          sharedHidden: hiddenGroupIds.has(group.id) ? true : group.sharedHidden,
+          sheets: (group.sheets ?? []).map((sheet) =>
+            hiddenSheetIds.has(sheet.id) ? { ...sheet, sharedHidden: true } : sheet,
+          ),
+        }));
+        saveOfflineGroups(user.uid, nextGroups);
+        return nextGroups;
+      });
+      setStatusFilter("all");
+    } catch (error) {
+      console.error(error);
+      alert(error instanceof Error ? error.message : "공유 정답지 숨김 처리 중 오류가 발생했습니다.");
+    } finally {
+      setHidingSharedBulk(false);
     }
   };
 
@@ -1495,6 +1562,23 @@ export default function DashboardPage() {
                   <option value="mock">모의고사</option>
                   <option value="exam">시험지</option>
                 </select>
+              </div>
+              <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-[11px] font-bold text-[#667067]">
+                  공유한 정답지는 숨기면 기본 목록에서 빠지고, 숨긴 공유 필터에서 다시 표시할 수 있습니다.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleHideSharedItems()}
+                  disabled={hidingSharedBulk || sharedItemHideCount === 0}
+                  className="h-10 shrink-0 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832] hover:bg-[#dff3e2] disabled:cursor-not-allowed disabled:border-[#cfd7cc] disabled:bg-[#f8fafc] disabled:text-[#8a948c]"
+                >
+                  {hidingSharedBulk
+                    ? "숨기는 중"
+                    : sharedItemHideCount > 0
+                      ? `공유한 정답지 숨기기 (${sharedItemHideCount})`
+                      : "숨길 공유 정답지 없음"}
+                </button>
               </div>
             </div>
 

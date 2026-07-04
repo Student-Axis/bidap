@@ -961,7 +961,7 @@ export default function GradingPage() {
         setOfflineMode(true);
       });
 
-    if (isCorrectNow && workbookIndex < answersList.length - 1) {
+    if (isCorrectNow && currentWorkbookWrongAttempts.length > 0 && workbookIndex < answersList.length - 1) {
       scheduleWorkbookCorrectAdvance(workbookIndex, nextAnswers, nextSubmitted);
     }
   };
@@ -1051,11 +1051,8 @@ export default function GradingPage() {
       setGradingAllWorkbook(false);
     }
 
-    const firstWrongIndex = wrongTargets.length > 0
-      ? answersList.findIndex((item) => item.number === wrongTargets[0].item.number)
-      : -1;
-    const nextIndex = firstWrongIndex >= 0
-      ? firstWrongIndex
+    const nextIndex = wrongTargets.length > 0
+      ? -1
       : findNextWorkbookUnsolvedIndex(workbookIndex - 1, nextAnswers, nextSubmitted);
     if (nextIndex >= 0) {
       moveToWorkbookIndex(nextIndex);
@@ -1451,7 +1448,9 @@ export default function GradingPage() {
                           ? "border-orange-300 bg-orange-50 text-orange-700"
                           : "border-emerald-300 bg-emerald-50 text-emerald-700"
                       }`}>
-                        O 정답입니다. {currentWorkbookWrongAttempts.length > 0 ? "다시 풀어 맞춘 문제입니다. " : ""}1초 뒤 다음 문제로 이동합니다.
+                        {currentWorkbookWrongAttempts.length > 0
+                          ? "O 다시 풀어 맞췄습니다. 1초 뒤 다음 문제로 이동합니다."
+                          : "O 정답입니다. 바로 넘어가지 않습니다."}
                       </div>
                     ) : (
                       <div className="border border-rose-300 bg-rose-50 px-4 py-3 text-base font-black text-rose-600 sm:text-sm">
