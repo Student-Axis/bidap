@@ -69,6 +69,13 @@ type OmrRetrySnapshot = {
   correctNumbers: number[];
 };
 
+type WorkbookGradeToast = {
+  id: number;
+  correctCount: number;
+  wrongNumbers: number[];
+  firstWrongIndex: number | null;
+};
+
 // 피로도가 가장 낮은 모노크롬 차콜 블랙 테마로 고정
 const BLACK_OMR_THEME = {
   primary: "border-[#1e293b] text-[#1e293b]",
@@ -193,6 +200,13 @@ function findFirstWrongAnswerIndex(
   });
 }
 
+function formatWrongNumbers(numbers: number[]) {
+  if (numbers.length === 0) return "";
+  const shown = numbers.slice(0, 4).join(", ");
+  const restCount = numbers.length - 4;
+  return restCount > 0 ? `${shown}번 외 ${restCount}개` : `${shown}번`;
+}
+
 export default function GradingPage() {
   const router = useRouter();
   const params = useParams();
@@ -216,14 +230,22 @@ export default function GradingPage() {
   const [clearingAttemptQuestion, setClearingAttemptQuestion] = useState<number | null>(null);
   const [clearingAllData, setClearingAllData] = useState(false);
   const [gradingAllWorkbook, setGradingAllWorkbook] = useState(false);
+  const [workbookGradeToast, setWorkbookGradeToast] = useState<WorkbookGradeToast | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const autoGradeTimerRef = useRef<number | null>(null);
   const workbookAutoAdvanceTimerRef = useRef<number | null>(null);
+  const workbookGradeToastTimerRef = useRef<number | null>(null);
+  const workbookGradeToastIdRef = useRef(0);
 
   // OMR 기재용 메타 정보
   const [examineeTitle, setExamineeTitle] = useState("");
   const [examineeSubject, setExamineeSubject] = useState("");
   const [period, setPeriod] = useState("1");
+
+  useEffect(() => {
+    if (!activeSheet?.title) return;
+    document.title = `${activeSheet.title} 채점 - 비답`;
+  }, [activeSheet?.title]);
 
   const fetchSheetWorkspace = useCallback(async (uid: string, sheetId: number) => {
     try {
@@ -670,6 +692,9 @@ export default function GradingPage() {
       if (workbookAutoAdvanceTimerRef.current !== null) {
         window.clearTimeout(workbookAutoAdvanceTimerRef.current);
       }
+      if (workbookGradeToastTimerRef.current !== null) {
+        window.clearTimeout(workbookGradeToastTimerRef.current);
+      }
     };
   }, []);
 
@@ -685,6 +710,30 @@ export default function GradingPage() {
       window.clearTimeout(workbookAutoAdvanceTimerRef.current);
       workbookAutoAdvanceTimerRef.current = null;
     }
+  };
+
+  const dismissWorkbookGradeToast = () => {
+    if (workbookGradeToastTimerRef.current !== null) {
+      window.clearTimeout(workbookGradeToastTimerRef.current);
+      workbookGradeToastTimerRef.current = null;
+    }
+    setWorkbookGradeToast(null);
+  };
+
+  const showWorkbookGradeToast = (toast: Omit<WorkbookGradeToast, "id">) => {
+    if (workbookGradeToastTimerRef.current !== null) {
+      window.clearTimeout(workbookGradeToastTimerRef.current);
+    }
+
+    workbookGradeToastIdRef.current += 1;
+    setWorkbookGradeToast({
+      id: workbookGradeToastIdRef.current,
+      ...toast,
+    });
+    workbookGradeToastTimerRef.current = window.setTimeout(() => {
+      setWorkbookGradeToast(null);
+      workbookGradeToastTimerRef.current = null;
+    }, 8500);
   };
 
   const recordWrongAttemptsForAnswers = (answers: Record<string | number, string>) => {
@@ -943,17 +992,24 @@ export default function GradingPage() {
     const nextSubmitted = { ...workbookSubmitted };
     const offlineAttempts: AnswerAttempt[] = [];
 
-    targets.forEach(({ item, selectedAnswer }) => {
-      const isCorrectNow = selectedAnswer === item.answer.trim();
+    const gradedTargets = targets.map(({ item, selectedAnswer }) => ({
+      item,
+      selectedAnswer,
+      isCorrect: selectedAnswer === item.answer.trim(),
+    }));
+    const correctCount = gradedTargets.filter((target) => target.isCorrect).length;
+    const wrongTargets = gradedTargets.filter((target) => !target.isCorrect);
+
+    gradedTargets.forEach(({ item, selectedAnswer, isCorrect }) => {
       nextSubmitted[item.number] = true;
-      if (!isCorrectNow) {
+      if (!isCorrect) {
         nextAnswers[item.number] = "";
       }
 
       const offlineAttempt = addOfflineAttempt(user.uid, sheetId, {
         questionNumber: item.number,
         selectedAnswer,
-        isCorrect: isCorrectNow,
+        isCorrect,
         mode: "workbook",
       }) as AnswerAttempt;
       offlineAttempts.push(offlineAttempt);
@@ -995,10 +1051,20 @@ export default function GradingPage() {
       setGradingAllWorkbook(false);
     }
 
-    const nextIndex = findNextWorkbookUnsolvedIndex(workbookIndex - 1, nextAnswers, nextSubmitted);
+    const firstWrongIndex = wrongTargets.length > 0
+      ? answersList.findIndex((item) => item.number === wrongTargets[0].item.number)
+      : -1;
+    const nextIndex = firstWrongIndex >= 0
+      ? firstWrongIndex
+      : findNextWorkbookUnsolvedIndex(workbookIndex - 1, nextAnswers, nextSubmitted);
     if (nextIndex >= 0) {
       moveToWorkbookIndex(nextIndex);
     }
+    showWorkbookGradeToast({
+      correctCount,
+      wrongNumbers: wrongTargets.map(({ item }) => item.number),
+      firstWrongIndex: nextIndex >= 0 ? nextIndex : null,
+    });
   };
 
   const revealCurrentWorkbookAnswer = () => {
@@ -1153,6 +1219,10 @@ export default function GradingPage() {
     ? wrongAttemptsByQuestion.get(activeOmrItem.number) ?? []
     : [];
   const activeOmrWrongStackLabel = activeOmrWrongAttempts.map((attempt) => attempt.selectedAnswer).join(" -> ");
+  const workbookToastTarget =
+    workbookGradeToast?.firstWrongIndex !== null && workbookGradeToast?.firstWrongIndex !== undefined
+      ? answersList[workbookGradeToast.firstWrongIndex]
+      : null;
 
   if (loading || !activeSheet) {
     return <BidapLoading message="답안카드를 꺼내는 중..." />;
@@ -1160,6 +1230,49 @@ export default function GradingPage() {
 
   return (
     <main className="min-h-screen bg-[#f1f2ec] p-3 lg:p-8 flex flex-col items-center">
+      {workbookGradeToast && (
+        <div
+          key={workbookGradeToast.id}
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-3 bottom-20 z-[80] mx-auto max-w-md border border-[#214832] bg-white p-4 shadow-xl sm:bottom-6"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-black text-[#101612]">
+                {workbookGradeToast.correctCount}개 맞았어요
+              </p>
+              <p className="mt-1 text-xs font-bold leading-5 text-[#566158]">
+                {workbookGradeToast.wrongNumbers.length > 0
+                  ? `${formatWrongNumbers(workbookGradeToast.wrongNumbers)} 틀렸어요.`
+                  : "틀린 문제가 없어요."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={dismissWorkbookGradeToast}
+              className="h-8 w-8 shrink-0 border border-[#cfd7cc] bg-white text-sm font-black text-[#566158] hover:bg-[#f1f4ef]"
+              aria-label="채점 알림 닫기"
+            >
+              ×
+            </button>
+          </div>
+          {workbookToastTarget && (
+            <button
+              type="button"
+              onClick={() => {
+                if (workbookGradeToast.firstWrongIndex !== null) {
+                  moveToWorkbookIndex(workbookGradeToast.firstWrongIndex);
+                }
+                dismissWorkbookGradeToast();
+              }}
+              className="mt-3 h-10 w-full border border-[#214832] bg-[#214832] px-3 text-xs font-black text-white hover:bg-[#153021]"
+            >
+              {workbookToastTarget.number}번으로 이동하기
+            </button>
+          )}
+        </div>
+      )}
       {offlineMode && (
         <div className="mb-3 w-full max-w-7xl border border-[#bdd8c2] bg-[#eef6e9] px-4 py-3 text-sm font-bold leading-6 text-[#214832]">
           오프라인 저장본으로 풀이 중입니다. 입력한 답과 진행률은 이 기기에 먼저 저장됩니다.

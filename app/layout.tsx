@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Script from "next/script";
 import MobileAppNav from "@/components/MobileAppNav";
+import PageTitleManager from "@/components/PageTitleManager";
 import PwaRegister from "@/components/PwaRegister";
 import "./globals.css";
 
@@ -70,6 +71,7 @@ export default function RootLayout({
           `}
         </Script>
         <PwaRegister />
+        <PageTitleManager />
         {children}
         <MobileAppNav />
       </body>

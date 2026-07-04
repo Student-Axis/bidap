@@ -136,25 +136,40 @@ function getAutoOcrTitle(result: ScanResult) {
     : "OCR 빠답 정답지";
 }
 
-type DetectedUnit = { name: string; from: number; to: number; count: number };
+type DetectedUnit = { name: string; count: number };
 
 function summarizeDetectedUnits(answers: ExtractedAnswer[]): DetectedUnit[] {
-  const groups = new Map<string, { from: number; to: number; count: number }>();
+  const units: DetectedUnit[] = [];
+
   for (const item of answers) {
     const name = item.unitName?.trim();
     if (!name) continue;
-    const current = groups.get(name);
-    if (current) {
-      current.from = Math.min(current.from, item.number);
-      current.to = Math.max(current.to, item.number);
-      current.count += 1;
-    } else {
-      groups.set(name, { from: item.number, to: item.number, count: 1 });
+
+    const current = units.at(-1);
+    if (!current || item.isUnitStart || current.name !== name) {
+      units.push({ name, count: 1 });
+      continue;
     }
+
+    current.count += 1;
   }
-  return Array.from(groups.entries())
-    .map(([name, value]) => ({ name, ...value }))
-    .sort((left, right) => left.from - right.from);
+
+  return units;
+}
+
+function getDisplayQuestionNumber(answers: ExtractedAnswer[], item: ExtractedAnswer, index: number) {
+  if (!item.unitName) return item.number;
+
+  const previousUnitStartIndex = answers
+    .slice(0, index + 1)
+    .map((candidate, candidateIndex) => ({ candidate, candidateIndex }))
+    .filter(({ candidate }) => candidate.unitName === item.unitName && candidate.isUnitStart)
+    .at(-1)?.candidateIndex;
+  const unitStartIndex =
+    previousUnitStartIndex ??
+    answers.findIndex((candidate) => candidate.unitName === item.unitName);
+
+  return unitStartIndex >= 0 ? index - unitStartIndex + 1 : item.number;
 }
 
 export default function CreateOcrPage() {
@@ -495,13 +510,13 @@ export default function CreateOcrPage() {
                         인식된 단원 {detectedUnits.length}개
                       </p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
-                        {detectedUnits.map((unit) => (
+                        {detectedUnits.map((unit, index) => (
                           <span
-                            key={unit.name}
+                            key={`${unit.name}-${index}`}
                             className="inline-flex items-center gap-1 border border-[#cfe0d3] bg-[#eef6e9] px-2 py-1 text-[11px] font-black text-[#214832]"
                           >
                             {unit.name}
-                            <span className="font-bold text-[#4d7a5e]">· {unit.from}-{unit.to}번 ({unit.count})</span>
+                            <span className="font-bold text-[#4d7a5e]">· 1-{unit.count}번 ({unit.count})</span>
                           </span>
                         ))}
                       </div>
@@ -511,9 +526,9 @@ export default function CreateOcrPage() {
                   <div className="mt-4 border-t border-[#dfe4dc] pt-3">
                     <p className="text-xs font-semibold text-[#566158]">확인 문항 개수: {ocrResult.answers.length}개</p>
                     <div className="mt-2 max-h-[160px] overflow-y-auto border border-[#dfe4dc] p-2 bg-[#fbfcfa] grid grid-cols-4 gap-1">
-                      {ocrResult.answers.map((item) => (
+                      {ocrResult.answers.map((item, index) => (
                         <div key={item.number} className="text-[11px] font-mono border border-slate-100 p-1 flex justify-between bg-white">
-                          <span>{item.number}번</span>
+                          <span>{getDisplayQuestionNumber(ocrResult.answers, item, index)}번</span>
                           <span className="font-bold text-[#214832]">{item.answer}</span>
                         </div>
                       ))}

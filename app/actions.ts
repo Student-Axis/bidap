@@ -57,6 +57,7 @@ const GEMINI_VISION_PROMPT = `너는 한국 문제집 "빠른 답지" 이미지/
 - 객관식 정답은 동그라미 숫자(①②③④⑤)를 **그대로** 출력한다. 1,2,3 같은 맨숫자로 바꾸지 마라.
 - 단답/서술형 정답은 보이는 그대로 출력한다 (예: "x=3", "ㄱ,ㄷ", "5/2").
 - 단원/대단원 제목이 보이면 unit으로 묶고, 없으면 unit을 "전체"로 한다.
+- 단원마다 문항 번호가 1번부터 다시 시작할 수 있다. 다른 단원에 같은 번호가 있어도 버리지 말고 각 unit의 items에 그대로 넣어라.
 - 배점이 명시돼 있으면(예: (3점)) score에 숫자로, 없으면 null.
 - 번호는 빠짐없이, 작은 번호부터 순서대로. 흐리거나 애매해도 최선으로 추정하라.
 - 입력 파일에 없는 문항을 지어내지 마라.
@@ -72,6 +73,7 @@ const GEMINI_SOLUTION_PROMPT = `너는 한국 문제집/해설지 이미지/PDF�
 - 객관식 정답은 동그라미 숫자(①②③④⑤)나 선택된 번호가 보이면 그대로 출력한다. 1,2,3 같은 맨숫자로 바꾸지 마라.
 - 단답/서술형 정답은 최종 답을 보이는 그대로 출력한다 (예: "x=3", "ㄱ,ㄷ", "5/2").
 - 단원/대단원 제목이 보이면 unit으로 묶고, 없으면 unit을 "전체"로 한다.
+- 단원마다 문항 번호가 1번부터 다시 시작할 수 있다. 다른 단원에 같은 번호가 있어도 버리지 말고 각 unit의 items에 그대로 넣어라.
 - 배점이 명시돼 있으면(예: (3점)) score에 숫자로, 없으면 null.
 - 번호는 작은 번호부터 순서대로. 최종 답을 확정하기 어려운 문항은 지어내지 말고 제외한다.
 
@@ -200,36 +202,47 @@ async function extractWithGemini(data: { mimeType: string; base64: string; scanM
 // 단원 정보를 unitName/isUnitStart/unitRowSpan에 채워 넣는다.
 function buildScanResultFromGeminiUnits(units: GeminiUnit[], scanMode: VisionScanMode = "quick") {
   const flat: StoredAnswer[] = [];
+  const hasAnyNamedUnit = units.some((unit) => {
+    const unitName = (unit.unit || "전체").trim();
+    return units.length > 1 || (unitName !== "" && unitName !== "전체");
+  });
 
   for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
     const unit = units[unitIndex];
     const unitName = (unit.unit || "전체").trim();
     const hasNamedUnit = units.length > 1 || (unitName !== "" && unitName !== "전체");
+    const seenInUnit = new Set<number>();
     const validItems = (unit.items ?? [])
       .map((item) => ({ number: Number(item.number), answer: normalizeAnswerText(item.answer) }))
       .filter((item) => Number.isFinite(item.number) && item.number > 0 && item.answer !== "")
-      .sort((left, right) => left.number - right.number);
+      .sort((left, right) => left.number - right.number)
+      .filter((item) => {
+        if (seenInUnit.has(item.number)) return false;
+        seenInUnit.add(item.number);
+        return true;
+      });
 
     validItems.forEach((item, indexInUnit) => {
+      const number = hasAnyNamedUnit ? flat.length + 1 : item.number;
       flat.push({
-        number: item.number,
+        number,
         answer: item.answer,
         kind: /^[1-5]$/.test(item.answer) ? "choice" : "short",
         confidence: 92,
         column: 1,
         unitName: hasNamedUnit ? unitName : undefined,
         unitIndex: hasNamedUnit ? unitIndex : undefined,
-        unitRowSpan: hasNamedUnit ? validItems.length : undefined,
+        unitRowSpan: hasNamedUnit && indexInUnit === 0 ? validItems.length : undefined,
         isUnitStart: hasNamedUnit && indexInUnit === 0,
       });
     });
   }
 
-  // 번호 기준 중복 제거 (앞선 단원 우선)
-  const seen = new Set<number>();
-  const answers = flat
-    .filter((item) => (seen.has(item.number) ? false : seen.add(item.number)))
-    .sort((left, right) => left.number - right.number);
+  const answers = hasAnyNamedUnit
+    ? flat
+    : flat
+        .filter((item, index, list) => list.findIndex((candidate) => candidate.number === item.number) === index)
+        .sort((left, right) => left.number - right.number);
 
   if (answers.length === 0) {
     throw new Error("추출된 정답 번호가 없습니다. 더 선명한 이미지로 다시 시도해 주세요.");
@@ -259,6 +272,7 @@ function buildScanResultFromGeminiUnits(units: GeminiUnit[], scanMode: VisionSca
       scanMode === "solution"
         ? "AI 해설지 스캔으로 최종 정답만 추출했습니다. 저장 전 번호와 답을 확인해 주세요."
         : "AI 빠답 스캔으로 추출했습니다. 저장 전 번호와 답을 확인해 주세요.",
+      ...(unitLabels.length > 0 ? ["단원별 문항 번호는 화면에서 1번부터 다시 표시됩니다."] : []),
       ...(unitLabels.length > 0 ? [`인식된 단원: ${unitLabels.join(", ")}`] : []),
     ],
     ocrText: JSON.stringify(units),
@@ -986,9 +1000,13 @@ export async function getUserSheetGroups(userId: string) {
             'pageLabel', s.page_label,
             'answers', s.answers,
             'purpose', COALESCE(s.purpose, 'workbook'),
+            'shareToken', s.share_token,
+            'shareBlocked', COALESCE(s.share_blocked, false),
             'isShared', COALESCE(s.is_shared, false),
             'importedFromShare', COALESCE(s.imported_from_share, false),
             'sharedHidden', COALESCE(s.shared_hidden, false),
+            'sharedViewCount', COALESCE(s.shared_view_count, 0),
+            'sharedSolveCount', COALESCE(s.shared_solve_count, 0),
             'userAnswers', p.user_answers,
             'isGraded', COALESCE(p.is_graded, false)
           )
