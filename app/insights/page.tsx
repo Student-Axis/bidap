@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { getUserLearningInsights } from "@/app/actions";
+import { getUserLearningInsights, getUserSubjectLearningInsights } from "@/app/actions";
 import BidapSkeleton from "@/components/BidapSkeleton";
 
 type SheetPurpose = "workbook" | "exam" | "mock";
@@ -24,6 +24,26 @@ type LearningInsight = {
   averageWrongAttempts: number;
   maxCorrectStreak: number;
   unitAccuracy: Array<{ name: string; accuracy: number; correct: number; attempts: number }>;
+};
+
+type SubjectLearningInsight = {
+  subject: string;
+  sheetCount: number;
+  questionCount: number;
+  attemptCount: number;
+  attemptedQuestionCount: number;
+  correctAttemptCount: number;
+  wrongAttemptCount: number;
+  wrongQuestionCount: number;
+  recoveredQuestionCount: number;
+  overallAccuracy: number;
+  choiceAccuracy: number;
+  shortAccuracy: number;
+  recoveryRate: number;
+  averageWrongAttempts: number;
+  maxCorrectStreak: number;
+  purposeBreakdown: Array<{ purpose: SheetPurpose; count: number }>;
+  weakUnits: Array<{ name: string; accuracy: number; correct: number; attempts: number }>;
 };
 
 const PURPOSES: Array<{ key: SheetPurpose; label: string; hint: string }> = [
@@ -61,7 +81,9 @@ export default function InsightsPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [insights, setInsights] = useState<LearningInsight[]>([]);
+  const [subjectInsights, setSubjectInsights] = useState<SubjectLearningInsight[]>([]);
   const [activePurpose, setActivePurpose] = useState<SheetPurpose>("workbook");
+  const [activeSubject, setActiveSubject] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadingData, setLoadingData] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -73,8 +95,19 @@ export default function InsightsPage() {
     }
 
     try {
-      const rows = await getUserLearningInsights(currentUser.uid);
+      const [rows, subjectRows] = await Promise.all([
+        getUserLearningInsights(currentUser.uid),
+        getUserSubjectLearningInsights(currentUser.uid),
+      ]);
+      const nextSubjectInsights = subjectRows as SubjectLearningInsight[];
       setInsights(rows as LearningInsight[]);
+      setSubjectInsights(nextSubjectInsights);
+      setActiveSubject((current) => {
+        if (nextSubjectInsights.some((insight) => insight.subject === current)) {
+          return current;
+        }
+        return nextSubjectInsights[0]?.subject ?? "";
+      });
       setErrorMessage(null);
     } catch (error) {
       console.error(error);
@@ -113,6 +146,11 @@ export default function InsightsPage() {
   const activeInsight = useMemo(
     () => insights.find((insight) => insight.purpose === activePurpose) ?? getEmptyInsight(activePurpose),
     [activePurpose, insights],
+  );
+
+  const activeSubjectInsight = useMemo(
+    () => subjectInsights.find((insight) => insight.subject === activeSubject) ?? subjectInsights[0] ?? null,
+    [activeSubject, subjectInsights],
   );
 
   const totalSummary = useMemo(() => {
@@ -185,6 +223,117 @@ export default function InsightsPage() {
               <p className="mt-1 text-xs font-bold text-[#8a948c]">{hint}</p>
             </div>
           ))}
+        </section>
+
+        <section className="mb-4 border border-[#dfe7de] bg-white p-4 shadow-xs lg:rounded-[18px] lg:p-6">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <p className="text-[11px] font-black uppercase tracking-[0.16em] text-[#2d6a46]">Subject</p>
+              <h2 className="mt-1 text-xl font-black text-[#101612]">과목별 인사이트</h2>
+              <p className="mt-1 text-sm font-bold text-[#667067]">과목명 기준으로 풀이 정확도와 취약 단원을 확인합니다.</p>
+            </div>
+            <p className="text-xs font-black text-[#8a948c]">{subjectInsights.length}개 과목</p>
+          </div>
+
+          {subjectInsights.length === 0 ? (
+            <div className="mt-4 border border-dashed border-[#ccd7cb] bg-[#fbfcfa] p-5 text-sm font-bold text-[#667067]">
+              아직 과목별로 집계할 풀이 기록이 없습니다.
+            </div>
+          ) : (
+            <>
+              <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {subjectInsights.map((insight) => {
+                  const selected = activeSubjectInsight?.subject === insight.subject;
+                  return (
+                    <button
+                      key={insight.subject}
+                      type="button"
+                      onClick={() => setActiveSubject(insight.subject)}
+                      className={`border p-4 text-left transition ${
+                        selected
+                          ? "border-[#214832] bg-[#214832] text-white"
+                          : "border-[#dfe4dc] bg-[#fbfcfa] text-[#17201b] hover:bg-[#f4f8f3]"
+                      }`}
+                    >
+                      <p className="truncate text-sm font-black">{insight.subject}</p>
+                      <p className={`mt-1 text-xs font-bold ${selected ? "text-white/75" : "text-[#667067]"}`}>
+                        {insight.sheetCount}개 정답지 · {insight.questionCount}문항
+                      </p>
+                      <p className="mt-3 text-2xl font-black">{insight.overallAccuracy}%</p>
+                      <p className={`text-xs font-bold ${selected ? "text-white/75" : "text-[#8a948c]"}`}>
+                        {insight.correctAttemptCount}/{insight.attemptCount} 시도
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeSubjectInsight && (
+                <div className="mt-5 border border-[#214832] bg-[#17201b] p-4 text-white shadow-sm lg:rounded-[18px] lg:p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-black uppercase tracking-[0.16em] text-[#9ac9a8]">Insight Dialog</p>
+                      <h3 className="mt-1 truncate text-2xl font-black">{activeSubjectInsight.subject}</h3>
+                      <p className="mt-1 text-sm font-bold text-white/70">
+                        {activeSubjectInsight.sheetCount}개 정답지 · {activeSubjectInsight.attemptedQuestionCount}개 문항 풀이 · {activeSubjectInsight.wrongAttemptCount}개 오답 시도
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {activeSubjectInsight.purposeBreakdown.map((item) => (
+                        <span key={item.purpose} className="border border-white/20 bg-white/10 px-2.5 py-1 text-xs font-black text-white/80">
+                          {getPurposeLabel(item.purpose)} {item.count}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                    {[
+                      ["전체 정확도", `${activeSubjectInsight.overallAccuracy}%`, `${activeSubjectInsight.correctAttemptCount}/${activeSubjectInsight.attemptCount} 시도`],
+                      ["객관식/주관식", `${activeSubjectInsight.choiceAccuracy}% / ${activeSubjectInsight.shortAccuracy}%`, "문항 유형별"],
+                      ["오답 복구율", `${activeSubjectInsight.recoveryRate}%`, `${activeSubjectInsight.recoveredQuestionCount}/${activeSubjectInsight.wrongQuestionCount} 문항`],
+                      ["평균 오답 시도", `${activeSubjectInsight.averageWrongAttempts}`, "오답 문항당"],
+                      ["최대 연속 정답", `${activeSubjectInsight.maxCorrectStreak}`, "연속 맞춘 시도"],
+                      ["풀이 문항", `${activeSubjectInsight.attemptedQuestionCount}`, `${activeSubjectInsight.questionCount}문항 중`],
+                    ].map(([label, value, hint]) => (
+                      <div key={label} className="border border-white/10 bg-white/10 p-3">
+                        <p className="text-[11px] font-black text-white/55">{label}</p>
+                        <p className="mt-1 text-xl font-black text-white">{value}</p>
+                        <p className="mt-1 truncate text-xs font-bold text-white/55">{hint}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-5 border border-white/10 bg-white/10 p-4">
+                    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-base font-black text-white">취약 단원</p>
+                      <p className="text-xs font-bold text-white/55">정확도가 낮은 순서</p>
+                    </div>
+                    {activeSubjectInsight.weakUnits.length === 0 ? (
+                      <p className="mt-4 text-sm font-bold text-white/60">아직 단원별 시도 기록이 없습니다.</p>
+                    ) : (
+                      <div className="mt-4 grid gap-3">
+                        {activeSubjectInsight.weakUnits.map((unit) => (
+                          <div key={unit.name} className="grid grid-cols-[minmax(0,1fr)_56px] items-center gap-3">
+                            <div className="min-w-0">
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="truncate text-sm font-black text-white">{unit.name}</span>
+                                <span className="shrink-0 text-xs font-bold text-white/60">{unit.correct}/{unit.attempts}</span>
+                              </div>
+                              <div className="mt-2 h-3 overflow-hidden bg-white/15">
+                                <div className="h-full bg-[#f4b24b]" style={{ width: `${unit.accuracy}%` }} />
+                              </div>
+                            </div>
+                            <p className="text-right text-sm font-black text-[#f7c66d]">{unit.accuracy}%</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </section>
 
         <section className="border border-[#dfe7de] bg-white p-4 shadow-xs lg:rounded-[18px] lg:p-6">

@@ -2315,6 +2315,197 @@ export async function getUserLearningInsights(userId: string) {
   });
 }
 
+export async function getUserSubjectLearningInsights(userId: string) {
+  await ensureTables();
+  const sql = getDb();
+  const purposes = ["workbook", "exam", "mock"] as const;
+  type InsightPurpose = (typeof purposes)[number];
+  type SubjectStats = {
+    subject: string;
+    sheetCount: number;
+    questionCount: number;
+    attemptCount: number;
+    correctAttemptCount: number;
+    wrongAttemptCount: number;
+    maxCorrectStreak: number;
+    purposeCounts: Record<InsightPurpose, number>;
+  };
+
+  const normalizeInsightPurpose = (value: unknown): InsightPurpose => {
+    const purpose = String(value);
+    return purposes.includes(purpose as InsightPurpose) ? (purpose as InsightPurpose) : "workbook";
+  };
+  const normalizeSubject = (value: unknown) => String(value ?? "").trim() || "과목 없음";
+  const createStats = (subject: string): SubjectStats => ({
+    subject,
+    sheetCount: 0,
+    questionCount: 0,
+    attemptCount: 0,
+    correctAttemptCount: 0,
+    wrongAttemptCount: 0,
+    maxCorrectStreak: 0,
+    purposeCounts: { workbook: 0, exam: 0, mock: 0 },
+  });
+
+  const [sheetRows, attemptRows] = await Promise.all([
+    sql`
+      SELECT
+        id,
+        page_label as "pageLabel",
+        answers,
+        CASE
+          WHEN warnings::text LIKE '%모의고사%' THEN 'mock'
+          WHEN warnings::text LIKE '%시험지%' THEN 'exam'
+          WHEN warnings::text LIKE '%문제집%' THEN 'workbook'
+          ELSE COALESCE(purpose, 'workbook')
+        END as purpose
+      FROM answer_sheets
+      WHERE user_id = ${userId}
+    `,
+    sql`
+      SELECT
+        a.sheet_id as "sheetId",
+        a.question_number as "questionNumber",
+        COALESCE(a.is_correct, false) as "isCorrect",
+        a.created_at as "createdAt",
+        s.page_label as "pageLabel",
+        CASE
+          WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
+          WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
+          WHEN s.warnings::text LIKE '%문제집%' THEN 'workbook'
+          ELSE COALESCE(s.purpose, 'workbook')
+        END as purpose
+      FROM answer_attempts a
+      JOIN answer_sheets s ON s.id = a.sheet_id
+      WHERE a.user_id = ${userId}
+        AND s.user_id = ${userId}
+      ORDER BY a.created_at ASC, a.id ASC
+    `,
+  ]);
+
+  const answerByKey = new Map<string, StoredAnswer>();
+  const statsBySubject = new Map<string, SubjectStats>();
+  const kindStatsBySubject = new Map<string, Map<"choice" | "short", { attempts: number; correct: number }>>();
+  const unitStatsBySubject = new Map<string, Map<string, { name: string; attempts: number; correct: number }>>();
+  const wrongByQuestion = new Map<string, number>();
+  const recoveredQuestions = new Set<string>();
+  const attemptedQuestionsBySubject = new Map<string, Set<string>>();
+  const wrongQuestionsBySubject = new Map<string, Set<string>>();
+  const currentStreakBySubject = new Map<string, number>();
+
+  const ensureSubjectStats = (subject: string) => {
+    const current = statsBySubject.get(subject);
+    if (current) return current;
+    const next = createStats(subject);
+    statsBySubject.set(subject, next);
+    return next;
+  };
+
+  for (const sheet of sheetRows) {
+    const subject = normalizeSubject(sheet.pageLabel);
+    const purpose = normalizeInsightPurpose(sheet.purpose);
+    const answers = parseStoredAnswers(sheet.answers);
+    const stat = ensureSubjectStats(subject);
+
+    stat.sheetCount += 1;
+    stat.questionCount += answers.length;
+    stat.purposeCounts[purpose] += 1;
+
+    answers.forEach((answer) => {
+      answerByKey.set(`${Number(sheet.id)}:${Number(answer.number)}`, answer);
+    });
+  }
+
+  for (const attempt of attemptRows) {
+    const subject = normalizeSubject(attempt.pageLabel);
+    const stat = ensureSubjectStats(subject);
+    const questionKey = `${Number(attempt.sheetId)}:${Number(attempt.questionNumber)}`;
+    const answer = answerByKey.get(questionKey);
+    const kind = answer?.kind === "short" ? "short" : "choice";
+    const unitName = answer?.unitName?.trim() || "전체";
+    const isCorrect = Boolean(attempt.isCorrect);
+
+    stat.attemptCount += 1;
+    if (isCorrect) {
+      stat.correctAttemptCount += 1;
+    } else {
+      stat.wrongAttemptCount += 1;
+    }
+
+    const kindStats = kindStatsBySubject.get(subject) ?? new Map<"choice" | "short", { attempts: number; correct: number }>();
+    const kindStat = kindStats.get(kind) ?? { attempts: 0, correct: 0 };
+    kindStat.attempts += 1;
+    if (isCorrect) kindStat.correct += 1;
+    kindStats.set(kind, kindStat);
+    kindStatsBySubject.set(subject, kindStats);
+
+    const unitStats = unitStatsBySubject.get(subject) ?? new Map<string, { name: string; attempts: number; correct: number }>();
+    const unitStat = unitStats.get(unitName) ?? { name: unitName, attempts: 0, correct: 0 };
+    unitStat.attempts += 1;
+    if (isCorrect) unitStat.correct += 1;
+    unitStats.set(unitName, unitStat);
+    unitStatsBySubject.set(subject, unitStats);
+
+    const attemptedQuestions = attemptedQuestionsBySubject.get(subject) ?? new Set<string>();
+    attemptedQuestions.add(questionKey);
+    attemptedQuestionsBySubject.set(subject, attemptedQuestions);
+
+    if (!isCorrect) {
+      wrongByQuestion.set(questionKey, (wrongByQuestion.get(questionKey) ?? 0) + 1);
+      const wrongQuestions = wrongQuestionsBySubject.get(subject) ?? new Set<string>();
+      wrongQuestions.add(questionKey);
+      wrongQuestionsBySubject.set(subject, wrongQuestions);
+    } else if ((wrongByQuestion.get(questionKey) ?? 0) > 0) {
+      recoveredQuestions.add(questionKey);
+    }
+
+    const currentStreak = isCorrect ? (currentStreakBySubject.get(subject) ?? 0) + 1 : 0;
+    currentStreakBySubject.set(subject, currentStreak);
+    stat.maxCorrectStreak = Math.max(stat.maxCorrectStreak, currentStreak);
+  }
+
+  return Array.from(statsBySubject.values())
+    .map((stat) => {
+      const kindStats = kindStatsBySubject.get(stat.subject) ?? new Map<"choice" | "short", { attempts: number; correct: number }>();
+      const choice = kindStats.get("choice") ?? { attempts: 0, correct: 0 };
+      const short = kindStats.get("short") ?? { attempts: 0, correct: 0 };
+      const wrongQuestions = wrongQuestionsBySubject.get(stat.subject) ?? new Set<string>();
+      const recoveredCount = Array.from(wrongQuestions).filter((questionKey) => recoveredQuestions.has(questionKey)).length;
+      const totalWrongAttempts = Array.from(wrongQuestions).reduce((sum, questionKey) => sum + (wrongByQuestion.get(questionKey) ?? 0), 0);
+
+      return {
+        subject: stat.subject,
+        sheetCount: stat.sheetCount,
+        questionCount: stat.questionCount,
+        attemptCount: stat.attemptCount,
+        attemptedQuestionCount: attemptedQuestionsBySubject.get(stat.subject)?.size ?? 0,
+        correctAttemptCount: stat.correctAttemptCount,
+        wrongAttemptCount: stat.wrongAttemptCount,
+        wrongQuestionCount: wrongQuestions.size,
+        recoveredQuestionCount: recoveredCount,
+        overallAccuracy: stat.attemptCount > 0 ? Math.round((stat.correctAttemptCount / stat.attemptCount) * 100) : 0,
+        choiceAccuracy: choice.attempts > 0 ? Math.round((choice.correct / choice.attempts) * 100) : 0,
+        shortAccuracy: short.attempts > 0 ? Math.round((short.correct / short.attempts) * 100) : 0,
+        recoveryRate: wrongQuestions.size > 0 ? Math.round((recoveredCount / wrongQuestions.size) * 100) : 0,
+        averageWrongAttempts: wrongQuestions.size > 0 ? Math.round((totalWrongAttempts / wrongQuestions.size) * 10) / 10 : 0,
+        maxCorrectStreak: stat.maxCorrectStreak,
+        purposeBreakdown: purposes
+          .map((purpose) => ({ purpose, count: stat.purposeCounts[purpose] }))
+          .filter((item) => item.count > 0),
+        weakUnits: Array.from(unitStatsBySubject.get(stat.subject)?.values() ?? [])
+          .map((unit) => ({
+            name: unit.name,
+            accuracy: unit.attempts > 0 ? Math.round((unit.correct / unit.attempts) * 100) : 0,
+            correct: unit.correct,
+            attempts: unit.attempts,
+          }))
+          .sort((left, right) => left.accuracy - right.accuracy || right.attempts - left.attempts || left.name.localeCompare(right.name, "ko"))
+          .slice(0, 5),
+      };
+    })
+    .sort((left, right) => right.attemptCount - left.attemptCount || right.questionCount - left.questionCount || left.subject.localeCompare(right.subject, "ko"));
+}
+
 export async function getAnswerSheetLearningInsight(userId: string, sheetId: number) {
   await ensureTables();
   const sql = getDb();
