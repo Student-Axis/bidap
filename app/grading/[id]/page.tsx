@@ -76,6 +76,15 @@ type WorkbookGradeToast = {
   firstWrongIndex: number | null;
 };
 
+type WorkbookUnitGroup = {
+  key: string;
+  identity: string;
+  name: string;
+  startIndex: number;
+  endIndex: number;
+  total: number;
+};
+
 // 피로도가 가장 낮은 모노크롬 차콜 블랙 테마로 고정
 const BLACK_OMR_THEME = {
   primary: "border-[#1e293b] text-[#1e293b]",
@@ -485,6 +494,39 @@ export default function GradingPage() {
     [activeSheet, answerKindOverrides],
   );
 
+  const workbookUnits = useMemo<WorkbookUnitGroup[]>(() => {
+    const units: WorkbookUnitGroup[] = [];
+
+    answersList.forEach((item, index) => {
+      const unitName = item.unitName?.trim();
+      const name = unitName || "전체";
+      const identity = unitName
+        ? item.unitIndex !== undefined
+          ? `unit:${item.unitIndex}`
+          : `name:${unitName}`
+        : "all";
+      const current = units.at(-1);
+      const shouldStartUnit = !current || item.isUnitStart || current.identity !== identity;
+
+      if (shouldStartUnit) {
+        units.push({
+          key: `${identity}:${index}`,
+          identity,
+          name,
+          startIndex: index,
+          endIndex: index,
+          total: 1,
+        });
+        return;
+      }
+
+      current.endIndex = index;
+      current.total += 1;
+    });
+
+    return units;
+  }, [answersList]);
+
   const getWorkbookDisplayQuestionNumber = useCallback(
     (item: ExtractedAnswer, index: number) => {
       if (!item.unitName) {
@@ -583,6 +625,14 @@ export default function GradingPage() {
   }, [answersList, gradedAnswers, isGraded, scorePoints, userAnswers]);
 
   const currentWorkbookItem = answersList[workbookIndex];
+  const currentWorkbookUnitIndex = Math.max(
+    0,
+    workbookUnits.findIndex((unit) => workbookIndex >= unit.startIndex && workbookIndex <= unit.endIndex),
+  );
+  const currentWorkbookUnit = workbookUnits[currentWorkbookUnitIndex];
+  const currentWorkbookUnitItems = currentWorkbookUnit
+    ? answersList.slice(currentWorkbookUnit.startIndex, currentWorkbookUnit.endIndex + 1)
+    : answersList;
   const currentWorkbookDisplayNumber = currentWorkbookItem
     ? getWorkbookDisplayQuestionNumber(currentWorkbookItem, workbookIndex)
     : "-";
@@ -696,6 +746,24 @@ export default function GradingPage() {
         attempt.selectedAnswer === item.answer.trim(),
     );
   };
+
+  const workbookUnitStats = new Map<string, { entered: number; attempted: number; solved: number; total: number }>();
+  workbookUnits.forEach((unit) => {
+    const unitItems = answersList.slice(unit.startIndex, unit.endIndex + 1);
+    const stats = { entered: 0, attempted: 0, solved: 0, total: unitItems.length };
+
+    unitItems.forEach((item) => {
+      const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
+      const submitted = Boolean(workbookSubmitted[item.number] ?? workbookSubmitted[String(item.number)]);
+      const attempted = submitted || attemptsByQuestion.has(item.number);
+
+      if (value !== "") stats.entered += 1;
+      if (attempted) stats.attempted += 1;
+      if (isWorkbookItemSolved(item, userAnswers, workbookSubmitted)) stats.solved += 1;
+    });
+
+    workbookUnitStats.set(unit.key, stats);
+  });
 
   const findNextWorkbookUnsolvedIndex = (
     currentIndex: number,
@@ -1282,6 +1350,16 @@ export default function GradingPage() {
     moveToWorkbookIndex((prev) => prev + direction);
   };
 
+  const moveToWorkbookUnit = (unitIndex: number) => {
+    const targetUnit = workbookUnits[unitIndex];
+    if (!targetUnit) return;
+    moveToWorkbookIndex(targetUnit.startIndex);
+  };
+
+  const moveWorkbookUnit = (direction: -1 | 1) => {
+    moveToWorkbookUnit(currentWorkbookUnitIndex + direction);
+  };
+
   const handleNextWorkbook = () => {
     const nextUnsolved = findNextWorkbookUnsolvedIndex(workbookIndex, userAnswers, workbookSubmitted);
     if (nextUnsolved >= 0) {
@@ -1451,6 +1529,61 @@ export default function GradingPage() {
                 </div>
               </div>
             </div>
+
+            {workbookUnits.length > 1 && currentWorkbookUnit && (
+              <div className="mt-4 border-b border-[#dfe4dc] pb-4">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-[11px] font-black text-[#667067]">단원 페이지</p>
+                    <p className="mt-1 text-sm font-black text-[#214832]">
+                      {currentWorkbookUnitIndex + 1}/{workbookUnits.length} · {currentWorkbookUnit.name}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:flex">
+                    <button
+                      type="button"
+                      onClick={() => moveWorkbookUnit(-1)}
+                      disabled={currentWorkbookUnitIndex === 0}
+                      className="h-10 border border-[#cfd7cc] bg-white px-3 text-xs font-black text-[#566158] disabled:opacity-40"
+                    >
+                      이전 단원
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveWorkbookUnit(1)}
+                      disabled={currentWorkbookUnitIndex === workbookUnits.length - 1}
+                      className="h-10 border border-[#cfd7cc] bg-white px-3 text-xs font-black text-[#566158] disabled:opacity-40"
+                    >
+                      다음 단원
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                  {workbookUnits.map((unit, unitIndex) => {
+                    const stats = workbookUnitStats.get(unit.key);
+                    const isCurrentUnit = unitIndex === currentWorkbookUnitIndex;
+
+                    return (
+                      <button
+                        key={unit.key}
+                        type="button"
+                        onClick={() => moveToWorkbookUnit(unitIndex)}
+                        className={`min-w-[138px] border px-3 py-2 text-left transition ${
+                          isCurrentUnit
+                            ? "border-[#214832] bg-[#214832] text-white shadow-sm"
+                            : "border-[#dfe4dc] bg-[#fbfcfa] text-[#566158] hover:border-[#9fbd9b] hover:bg-white"
+                        }`}
+                      >
+                        <p className="truncate text-xs font-black">{unit.name}</p>
+                        <p className={`mt-1 text-[10px] font-bold ${isCurrentUnit ? "text-white/80" : "text-[#667067]"}`}>
+                          {stats?.solved ?? 0}/{stats?.total ?? unit.total} 정답 · {stats?.attempted ?? 0} 채점
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {currentWorkbookItem && (
               <div className="py-6 sm:py-8">
@@ -1635,8 +1768,17 @@ export default function GradingPage() {
             <div className="mt-3 border border-[#dfe4dc] bg-[#fbfcfa] px-3 py-2 text-xs font-black text-[#566158]">
               전체 문항 {workbookStats.total}개 · 시도 기록 {attemptHistory.length}개
             </div>
+            {currentWorkbookUnit && (
+              <div className="mt-3 border border-[#cfe0d3] bg-[#eef6e9] px-3 py-2">
+                <p className="truncate text-xs font-black text-[#214832]">{currentWorkbookUnit.name}</p>
+                <p className="mt-0.5 text-[11px] font-bold text-[#4d7a5e]">
+                  단원 {currentWorkbookUnitIndex + 1}/{workbookUnits.length} · {currentWorkbookUnit.total}문항
+                </p>
+              </div>
+            )}
             <div className="mt-5 grid grid-cols-4 gap-2 min-[420px]:grid-cols-5 sm:grid-cols-4">
-              {answersList.map((item, index) => {
+              {currentWorkbookUnitItems.map((item, unitItemIndex) => {
+                const index = currentWorkbookUnit ? currentWorkbookUnit.startIndex + unitItemIndex : unitItemIndex;
                 const value = String(userAnswers[item.number] ?? userAnswers[String(item.number)] ?? "").trim();
                 const submitted = workbookSubmitted[item.number] ?? false;
                 const solved = isWorkbookItemSolved(item, userAnswers, workbookSubmitted);
