@@ -887,24 +887,23 @@ export default function DashboardPage() {
 
       return Array.from(units.values());
     })();
+    const visibleUnitProgress = unitProgress.slice(0, 2);
 
     return (
       <div
         key={sheet.id}
         onClick={() => router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
-        className="group relative cursor-pointer border-b border-[#edf0ec] px-2.5 py-3 transition last:border-b-0 hover:bg-[#fbfcfa] sm:px-3 sm:py-3.5"
+        className="group relative flex min-h-[238px] cursor-pointer flex-col justify-between overflow-hidden border border-[#dfe4dc] bg-[#fbfcfa] p-3 shadow-xs transition hover:-translate-y-0.5 hover:border-[#214832] hover:bg-white hover:shadow-md"
       >
+        <span className="absolute inset-y-0 left-0 w-1.5 bg-[#214832]" aria-hidden="true" />
         {sheet.isShared && !sheet.importedFromShare && (
-          <div className="absolute right-2 top-2 z-10 rounded-full border border-[#214832] bg-[#eef6e9] px-2.5 py-1 text-[10px] font-black text-[#214832] shadow-sm sm:right-3">
+          <div className="absolute right-2 top-2 z-10 border border-[#214832] bg-[#eef6e9] px-2 py-1 text-[10px] font-black text-[#214832] shadow-sm">
             공유중
           </div>
         )}
-        <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-between gap-3 pl-2">
           <div className="min-w-0">
-            <div className={`flex min-w-0 flex-wrap items-center gap-1.5 ${sheet.isShared && !sheet.importedFromShare ? "pr-16" : ""}`}>
-              <p className="min-w-0 truncate text-sm font-black text-[#101612] group-hover:text-[#214832]">
-                {sheet.title}
-              </p>
+            <div className={`flex min-w-0 flex-wrap items-center gap-1.5 ${sheet.isShared && !sheet.importedFromShare ? "pr-14" : ""}`}>
               <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
                 {getPurposeLabel(sheet.purpose)}
               </span>
@@ -914,7 +913,10 @@ export default function DashboardPage() {
                 </span>
               )}
             </div>
-            <p className="mt-1 truncate text-[11px] font-semibold text-[#667067]">
+            <h3 className={`mt-3 line-clamp-3 min-h-[66px] text-lg font-black leading-[1.22] text-[#101612] group-hover:text-[#214832] ${sheet.isShared && !sheet.importedFromShare ? "pr-12" : ""}`}>
+              {sheet.title}
+            </h3>
+            <p className="mt-2 line-clamp-1 text-[11px] font-semibold text-[#667067]">
               {sheet.pageLabel || "과목 미입력"} · {answeredCount}/{totalCount}문항
             </p>
             {sheet.isShared && !sheet.importedFromShare && (
@@ -924,7 +926,7 @@ export default function DashboardPage() {
             )}
           </div>
 
-          <div className="flex min-w-0 shrink-0 items-start justify-end gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-[#e6ebe4] pt-3">
             {sheet.isShared && !sheet.importedFromShare && (
               <button
                 type="button"
@@ -932,7 +934,7 @@ export default function DashboardPage() {
                 disabled={hidingSheetId === sheet.id}
                 aria-label={sheet.sharedHidden ? `${sheet.title} 다시 표시` : `${sheet.title} 숨기기`}
                 title={sheet.sharedHidden ? "다시 표시" : "숨기기"}
-                className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#cfd7cc] bg-white text-[#566158] hover:bg-[#f1f4ef] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+                className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#cfd7cc] bg-white text-[#566158] hover:bg-[#f1f4ef] cursor-pointer disabled:cursor-wait disabled:opacity-50"
               >
                 {hidingSheetId === sheet.id ? (
                   <Loader2 size={16} className="animate-spin" />
@@ -950,7 +952,7 @@ export default function DashboardPage() {
                 disabled={!sheet.shareToken}
                 aria-label={`${sheet.title} QR 보기`}
                 title="QR"
-                className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#214832] bg-[#eef6e9] text-[#214832] hover:bg-[#dff3e2] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 md:h-8 md:w-8"
+                className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#214832] bg-[#eef6e9] text-[#214832] hover:bg-[#dff3e2] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <QrCode size={16} />
               </button>
@@ -967,7 +969,7 @@ export default function DashboardPage() {
                     : `${sheet.title} 공유`
               }
               title={sheet.importedFromShare ? "공유불가" : sheet.isShared ? "공유 해제" : "공유"}
-              className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+              className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9] cursor-pointer disabled:cursor-wait disabled:opacity-50"
             >
               {sharingSheetId === sheet.id ? (
                 <Loader2 size={16} className="animate-spin" />
@@ -987,7 +989,7 @@ export default function DashboardPage() {
               }}
               aria-label={`${sheet.title} 수정`}
               title="수정"
-              className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#cfd7cc] bg-[#f8fafc] text-[#1e293b] hover:bg-white cursor-pointer md:h-8 md:w-8"
+              className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#cfd7cc] bg-[#f8fafc] text-[#1e293b] hover:bg-white cursor-pointer"
             >
               <Pencil size={16} />
             </button>
@@ -1002,14 +1004,14 @@ export default function DashboardPage() {
               aria-label={`${sheet.title} 삭제`}
               title="삭제"
               disabled={deletingSheetId === sheet.id}
-              className="flex h-10 w-10 shrink-0 items-center justify-center text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+              className="flex h-9 w-9 shrink-0 items-center justify-center text-[#a8201a] hover:bg-red-50 cursor-pointer disabled:cursor-wait disabled:opacity-50"
             >
               {deletingSheetId === sheet.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
             </button>
           </div>
         </div>
 
-        <div className="mt-2.5 grid w-full grid-cols-[minmax(0,1fr)_56px] items-center gap-2 sm:mt-3 sm:grid-cols-[minmax(0,1fr)_86px]">
+        <div className="relative z-10 mt-3 grid w-full grid-cols-[minmax(0,1fr)_56px] items-center gap-2 pl-2 sm:grid-cols-[minmax(0,1fr)_76px]">
           <div className="flex h-2 overflow-hidden bg-[#e5e9e2]">
             {hasResult ? (
               <>
@@ -1039,8 +1041,8 @@ export default function DashboardPage() {
         </div>
 
         {unitProgress.length > 0 && (
-          <div className="mt-3 grid gap-2 border-t border-[#edf0ec] pt-3">
-            {unitProgress.map((unit, index) => {
+          <div className="relative z-10 mt-3 grid gap-2 border-t border-[#edf0ec] pl-2 pt-3">
+            {visibleUnitProgress.map((unit, index) => {
               const unitCorrectRate = unit.total > 0 ? Math.round((unit.correct / unit.total) * 100) : 0;
               const unitWrongRate = unit.total > 0 ? Math.round((unit.wrong / unit.total) * 100) : 0;
               const unitAccuracyRate = unit.answered > 0 ? Math.round((unit.correct / unit.answered) * 100) : 0;
@@ -1079,6 +1081,11 @@ export default function DashboardPage() {
                 </div>
               );
             })}
+            {unitProgress.length > visibleUnitProgress.length && (
+              <p className="text-[10px] font-black text-[#667067]">
+                +{unitProgress.length - visibleUnitProgress.length}개 단원 더
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -1096,7 +1103,7 @@ export default function DashboardPage() {
     const hiddenGroupSheetCount = groupSheets.length - visibleGroupSheets.length;
 
     return (
-      <div key={`group-${group.id}`} className="border-b border-[#edf0ec] px-2.5 py-3 last:border-b-0 sm:px-3 sm:py-3.5">
+      <div key={`group-${group.id}`} className="border border-[#dfe4dc] bg-white p-3 shadow-xs">
         <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-3">
           <div className="min-w-0">
             <div className="flex min-w-0 items-start justify-between gap-2 sm:gap-3">
@@ -1222,7 +1229,7 @@ export default function DashboardPage() {
                 {groupSheets.length > 0 ? "표시할 정답지가 없습니다." : "그룹에 포함된 정답지가 없습니다."}
               </p>
             ) : (
-              <div className="divide-y divide-[#edf0ec] border border-[#dfe4dc] bg-white">
+              <div className="grid gap-2">
                 {visibleGroupSheets.map((sheet) => renderSheetRow(sheet))}
               </div>
             )}
@@ -1592,7 +1599,7 @@ export default function DashboardPage() {
                   <p className="text-xs font-bold text-[#667067]">검색/필터 조건에 맞는 정답지가 없습니다.</p>
                 </div>
               ) : (
-                <div className="min-w-0 overflow-hidden border border-[#dfe4dc] bg-white">
+                <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {filteredGroups.map(renderGroupRow)}
                   {filteredSheets.map(renderSheetRow)}
                 </div>
