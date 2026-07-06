@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, User } from "firebase/auth";
 import { auth } from "@/lib/firebase";
-import { getUserSheets } from "@/app/actions";
+import { getAnswerSheetLearningInsight, getUserSheets } from "@/app/actions";
 import BidapSkeleton from "@/components/BidapSkeleton";
 import { getOfflineSheets, saveOfflineSheets } from "@/lib/offline-store";
 
@@ -22,6 +22,47 @@ type UserSheet = {
   purpose?: SheetPurpose;
 };
 
+type SheetLearningInsight = {
+  sheetId: number;
+  title: string;
+  pageLabel: string;
+  purpose: string;
+  questionCount: number;
+  answeredCount: number;
+  progressRate: number;
+  attemptCount: number;
+  attemptedQuestionCount: number;
+  solvedQuestionCount: number;
+  correctAttemptCount: number;
+  wrongAttemptCount: number;
+  unresolvedWrongCount: number;
+  overallAccuracy: number;
+  choiceAccuracy: number;
+  shortAccuracy: number;
+  recoveryRate: number;
+  averageWrongAttempts: number;
+  maxCorrectStreak: number;
+  mostWrongQuestions: Array<{
+    questionNumber: number;
+    displayNumber: number;
+    unitName: string;
+    wrongCount: number;
+    latestSelectedAnswer: string;
+    correctAnswer: string;
+    topWrongAnswers: Array<{ answer: string; count: number }>;
+  }>;
+  unitAccuracy: Array<{ name: string; total: number; attempts: number; correct: number; accuracy: number }>;
+  recentAttempts: Array<{
+    questionNumber: number;
+    displayNumber: number;
+    unitName: string;
+    selectedAnswer: string;
+    correctAnswer: string;
+    isCorrect: boolean;
+    createdAt: string;
+  }>;
+};
+
 function getPurposeLabel(purpose?: SheetPurpose) {
   if (purpose === "mock") return "모의고사";
   if (purpose === "exam") return "시험지";
@@ -30,6 +71,13 @@ function getPurposeLabel(purpose?: SheetPurpose) {
 
 function getRouteMode(purpose?: SheetPurpose) {
   return purpose ?? "workbook";
+}
+
+function formatAttemptDate(value: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
 }
 
 function getStatus(sheet: UserSheet) {
@@ -72,6 +120,10 @@ export default function ProgressPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [purposeFilter, setPurposeFilter] = useState<PurposeFilter>("all");
   const [expandedSheetIds, setExpandedSheetIds] = useState<number[]>([]);
+  const [insightDialogOpen, setInsightDialogOpen] = useState(false);
+  const [insightLoading, setInsightLoading] = useState(false);
+  const [insightError, setInsightError] = useState<string | null>(null);
+  const [activeInsight, setActiveInsight] = useState<SheetLearningInsight | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
 
   const loadSheets = useCallback(async (currentUser: User, options?: { silent?: boolean }) => {
@@ -169,6 +221,32 @@ export default function ProgressPage() {
     setExpandedSheetIds((current) =>
       current.includes(sheetId) ? current.filter((id) => id !== sheetId) : [...current, sheetId],
     );
+  };
+
+  const openSheetInsight = async (sheet: UserSheet) => {
+    if (!user || sheet.id === undefined || insightLoading) return;
+
+    setInsightDialogOpen(true);
+    setInsightLoading(true);
+    setInsightError(null);
+    setActiveInsight(null);
+
+    try {
+      const insight = await getAnswerSheetLearningInsight(user.uid, sheet.id);
+      setActiveInsight(insight as SheetLearningInsight);
+    } catch (error) {
+      console.error(error);
+      setInsightError(error instanceof Error ? error.message : "문제집 인사이트를 불러오지 못했습니다.");
+    } finally {
+      setInsightLoading(false);
+    }
+  };
+
+  const closeInsightDialog = () => {
+    if (insightLoading) return;
+    setInsightDialogOpen(false);
+    setActiveInsight(null);
+    setInsightError(null);
   };
 
   if (loading) {
@@ -321,13 +399,21 @@ export default function ProgressPage() {
                     </span>
                   </div>
 
-                  <div className="mt-3.5 grid grid-cols-2 gap-2">
+                  <div className="mt-3.5 grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => toggleSheetDetail(sheet.id)}
                       className="h-11 rounded-xl border-[1.5px] border-[#cfd8d0] bg-white px-3 text-xs font-bold text-[#36443b] transition-colors hover:border-[#2d6a46] hover:bg-[#eef3ef]"
                     >
                       {isExpanded ? "접기" : "자세히"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openSheetInsight(sheet)}
+                      disabled={sheet.id === undefined || insightLoading}
+                      className="h-11 rounded-xl border-[1.5px] border-[#cfd8d0] bg-[#fbfcfa] px-3 text-xs font-bold text-[#214832] transition-colors hover:border-[#2d6a46] hover:bg-[#eef6e9] disabled:cursor-wait disabled:opacity-50"
+                    >
+                      인사이트
                     </button>
                     <button
                       type="button"
@@ -374,6 +460,195 @@ export default function ProgressPage() {
           </div>
         )}
       </section>
+
+      {insightDialogOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#101612]/55 px-3 py-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={closeInsightDialog}
+        >
+          <div
+            className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-[#dfe4dc] bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[#eef1ee] bg-white/95 px-4 py-4 backdrop-blur sm:px-5">
+              <div className="min-w-0">
+                <p className="text-[11px] font-black uppercase tracking-[0.16em] text-[#2d6a46]">Sheet Insight</p>
+                <h2 className="mt-1 truncate text-xl font-extrabold text-[#1f2a23]">
+                  {activeInsight?.title ?? "문제집 인사이트"}
+                </h2>
+                {activeInsight && (
+                  <p className="mt-1 text-xs font-bold text-[#8a948b]">
+                    {activeInsight.pageLabel || "과목 미입력"} · {getPurposeLabel(activeInsight.purpose as SheetPurpose)}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={closeInsightDialog}
+                disabled={insightLoading}
+                className="h-10 w-10 shrink-0 rounded-full border border-[#cfd8d0] bg-white text-lg font-black text-[#566158] disabled:cursor-wait disabled:opacity-45"
+                aria-label="인사이트 닫기"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5">
+              {insightLoading ? (
+                <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-[#cfd8d0] bg-[#fbfcfa] text-center">
+                  <p className="text-base font-black text-[#214832]">문제집 기록을 분석하는 중...</p>
+                  <p className="mt-2 text-xs font-bold text-[#8a948b]">오답 기록과 진행률을 묶어서 보고 있습니다.</p>
+                </div>
+              ) : insightError ? (
+                <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm font-bold text-rose-700">
+                  {insightError}
+                </div>
+              ) : activeInsight ? (
+                <div className="grid gap-4">
+                  <div className="grid gap-2 sm:grid-cols-4">
+                    {[
+                      ["정확도", `${activeInsight.overallAccuracy}%`, `${activeInsight.correctAttemptCount}/${activeInsight.attemptCount} 시도`],
+                      ["진행률", `${activeInsight.progressRate}%`, `${activeInsight.answeredCount}/${activeInsight.questionCount} 입력`],
+                      ["오답 복구", `${activeInsight.recoveryRate}%`, `남은 오답 ${activeInsight.unresolvedWrongCount}개`],
+                      ["연속 정답", `${activeInsight.maxCorrectStreak}`, "최대 기록"],
+                    ].map(([label, value, hint]) => (
+                      <div key={label} className="rounded-2xl border border-[#e6ebe6] bg-[#fbfcfa] p-3">
+                        <p className="text-[11px] font-black text-[#667067]">{label}</p>
+                        <p className="mt-1 text-2xl font-black text-[#214832]">{value}</p>
+                        <p className="mt-1 truncate text-[11px] font-bold text-[#8a948b]">{hint}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid gap-3 lg:grid-cols-[1.05fr_0.95fr]">
+                    <section className="rounded-2xl border border-[#e6ebe6] bg-white p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <h3 className="text-sm font-black text-[#1f2a23]">자주 틀린 문항</h3>
+                        <span className="text-[11px] font-bold text-[#8a948b]">오답 횟수 기준</span>
+                      </div>
+                      {activeInsight.mostWrongQuestions.length === 0 ? (
+                        <p className="mt-4 rounded-2xl bg-[#f6f7f6] p-4 text-center text-xs font-bold text-[#8a948b]">
+                          아직 누적된 오답 문항이 없습니다.
+                        </p>
+                      ) : (
+                        <div className="mt-3 grid gap-2">
+                          {activeInsight.mostWrongQuestions.map((question) => (
+                            <div key={question.questionNumber} className="rounded-2xl border border-[#edf0ec] bg-[#fbfcfa] p-3">
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-black text-[#1f2a23]">
+                                    {question.unitName ? `${question.unitName} · ` : ""}{question.displayNumber}번
+                                  </p>
+                                  <p className="mt-1 text-xs font-bold text-[#8a948b]">
+                                    최근 선택 {question.latestSelectedAnswer} · 정답 {question.correctAnswer || "-"}
+                                  </p>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-[#fff1f0] px-2.5 py-1 text-[11px] font-black text-[#c24132]">
+                                  오답 {question.wrongCount}
+                                </span>
+                              </div>
+                              {question.topWrongAnswers.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1.5">
+                                  {question.topWrongAnswers.map((answer) => (
+                                    <span key={`${question.questionNumber}-${answer.answer}`} className="rounded-full border border-[#f5c2bc] bg-white px-2 py-0.5 text-[10px] font-black text-[#a8201a]">
+                                      {answer.answer} {answer.count}회
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="rounded-2xl border border-[#e6ebe6] bg-white p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <h3 className="text-sm font-black text-[#1f2a23]">단원별 정확도</h3>
+                        <span className="text-[11px] font-bold text-[#8a948b]">시도 기준</span>
+                      </div>
+                      {activeInsight.unitAccuracy.length === 0 ? (
+                        <p className="mt-4 rounded-2xl bg-[#f6f7f6] p-4 text-center text-xs font-bold text-[#8a948b]">
+                          단원별 시도 기록이 없습니다.
+                        </p>
+                      ) : (
+                        <div className="mt-3 grid gap-3">
+                          {activeInsight.unitAccuracy.map((unit) => (
+                            <div key={unit.name}>
+                              <div className="flex items-center justify-between gap-3">
+                                <span className="truncate text-xs font-black text-[#1f2a23]">{unit.name}</span>
+                                <span className="shrink-0 text-xs font-black text-[#214832]">{unit.accuracy}%</span>
+                              </div>
+                              <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#e5e9e2]">
+                                <div className="h-full rounded-full bg-[#214832]" style={{ width: `${unit.accuracy}%` }} />
+                              </div>
+                              <p className="mt-1 text-[10px] font-bold text-[#8a948b]">
+                                {unit.correct}/{unit.attempts} 시도 · 전체 {unit.total}문항
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </div>
+
+                  <section className="rounded-2xl border border-[#e6ebe6] bg-[#fbfcfa] p-4">
+                    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                      <h3 className="text-sm font-black text-[#1f2a23]">최근 시도</h3>
+                      <p className="text-[11px] font-bold text-[#8a948b]">
+                        평균 오답 시도 {activeInsight.averageWrongAttempts} · 객관식 {activeInsight.choiceAccuracy}% · 주관식 {activeInsight.shortAccuracy}%
+                      </p>
+                    </div>
+                    {activeInsight.recentAttempts.length === 0 ? (
+                      <p className="mt-3 text-xs font-bold text-[#8a948b]">채점 기록이 쌓이면 최근 시도가 표시됩니다.</p>
+                    ) : (
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        {activeInsight.recentAttempts.map((attempt, index) => (
+                          <div key={`${attempt.questionNumber}-${attempt.createdAt}-${index}`} className="flex items-center justify-between gap-2 rounded-2xl bg-white px-3 py-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-black text-[#1f2a23]">
+                                {attempt.unitName ? `${attempt.unitName} · ` : ""}{attempt.displayNumber}번
+                              </p>
+                              <p className="mt-0.5 truncate text-[11px] font-bold text-[#8a948b]">
+                                선택 {attempt.selectedAnswer} · 정답 {attempt.correctAnswer}
+                              </p>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <p className={`text-xs font-black ${attempt.isCorrect ? "text-[#214832]" : "text-[#c24132]"}`}>
+                                {attempt.isCorrect ? "정답" : "오답"}
+                              </p>
+                              <p className="mt-0.5 text-[10px] font-bold text-[#8a948b]">{formatAttemptDate(attempt.createdAt)}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/grading/${activeInsight.sheetId}?mode=${getRouteMode(activeInsight.purpose as SheetPurpose)}`)}
+                      className="h-12 rounded-2xl border border-[#214832] bg-[#214832] px-4 text-sm font-black text-white"
+                    >
+                      이 문제집 풀러가기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeInsightDialog}
+                      className="h-12 rounded-2xl border border-[#cfd8d0] bg-white px-4 text-sm font-black text-[#566158]"
+                    >
+                      닫기
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

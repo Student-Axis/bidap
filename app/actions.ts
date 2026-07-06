@@ -2315,6 +2315,228 @@ export async function getUserLearningInsights(userId: string) {
   });
 }
 
+export async function getAnswerSheetLearningInsight(userId: string, sheetId: number) {
+  await ensureTables();
+  const sql = getDb();
+  const cleanSheetId = Number(sheetId);
+
+  if (!Number.isInteger(cleanSheetId) || cleanSheetId <= 0) {
+    throw new Error("정답지 번호가 올바르지 않습니다.");
+  }
+
+  const sheetRows = await sql`
+    SELECT
+      id,
+      title,
+      page_label as "pageLabel",
+      answers,
+      CASE
+        WHEN warnings::text LIKE '%모의고사%' THEN 'mock'
+        WHEN warnings::text LIKE '%시험지%' THEN 'exam'
+        WHEN warnings::text LIKE '%문제집%' THEN 'workbook'
+        ELSE COALESCE(purpose, 'workbook')
+      END as purpose
+    FROM answer_sheets
+    WHERE id = ${cleanSheetId}
+      AND user_id = ${userId}
+    LIMIT 1
+  `;
+
+  const sheet = sheetRows[0];
+  if (!sheet) {
+    throw new Error("인사이트를 볼 정답지를 찾지 못했습니다.");
+  }
+
+  const [progressRows, attemptRows] = await Promise.all([
+    sql`
+      SELECT user_answers as "userAnswers", COALESCE(is_graded, false) as "isGraded"
+      FROM user_progress
+      WHERE user_id = ${userId}
+        AND sheet_id = ${cleanSheetId}
+      LIMIT 1
+    `,
+    sql`
+      SELECT
+        id,
+        question_number as "questionNumber",
+        selected_answer as "selectedAnswer",
+        correct_answer as "correctAnswer",
+        COALESCE(is_correct, false) as "isCorrect",
+        mode,
+        created_at as "createdAt"
+      FROM answer_attempts
+      WHERE user_id = ${userId}
+        AND sheet_id = ${cleanSheetId}
+      ORDER BY created_at ASC, id ASC
+      LIMIT 1000
+    `,
+  ]);
+
+  const answers = parseStoredAnswers(sheet.answers);
+  const answerByNumber = new Map<number, StoredAnswer>();
+  const displayNumberByQuestion = new Map<number, number>();
+  const unitTotals = new Map<string, number>();
+  let previousUnitIdentity = "";
+  let unitDisplayNumber = 0;
+
+  answers.forEach((answer) => {
+    answerByNumber.set(Number(answer.number), answer);
+    const unitName = answer.unitName?.trim() || "전체";
+    unitTotals.set(unitName, (unitTotals.get(unitName) ?? 0) + 1);
+
+    if (!answer.unitName) {
+      displayNumberByQuestion.set(Number(answer.number), Number(answer.number));
+      return;
+    }
+
+    const unitIdentity = answer.unitIndex !== undefined ? `unit:${answer.unitIndex}` : `name:${unitName}`;
+    if (answer.isUnitStart || unitIdentity !== previousUnitIdentity) {
+      unitDisplayNumber = 1;
+      previousUnitIdentity = unitIdentity;
+    } else {
+      unitDisplayNumber += 1;
+    }
+    displayNumberByQuestion.set(Number(answer.number), unitDisplayNumber);
+  });
+
+  const userAnswers = parseUserAnswers(progressRows[0]?.userAnswers);
+  const answeredCount = answers.filter((answer) => {
+    const selected = String(userAnswers[answer.number] ?? userAnswers[String(answer.number)] ?? "").trim();
+    return selected !== "";
+  }).length;
+  const progressRate = answers.length > 0 ? Math.round((answeredCount / answers.length) * 100) : 0;
+  const attemptCount = attemptRows.length;
+  let correctAttemptCount = 0;
+  let wrongAttemptCount = 0;
+  let currentStreak = 0;
+  let maxCorrectStreak = 0;
+  const attemptedQuestions = new Set<number>();
+  const solvedQuestions = new Set<number>();
+  const wrongQuestions = new Set<number>();
+  const recoveredQuestions = new Set<number>();
+  const wrongByQuestion = new Map<number, { count: number; selectedAnswers: Map<string, number>; latestSelectedAnswer: string }>();
+  const unitStats = new Map<string, { name: string; total: number; attempts: number; correct: number }>();
+  const kindStats = new Map<string, { attempts: number; correct: number }>();
+
+  unitTotals.forEach((total, name) => {
+    unitStats.set(name, { name, total, attempts: 0, correct: 0 });
+  });
+
+  for (const attempt of attemptRows) {
+    const questionNumber = Number(attempt.questionNumber);
+    const answer = answerByNumber.get(questionNumber);
+    const unitName = answer?.unitName?.trim() || "전체";
+    const kind = answer?.kind === "short" ? "short" : "choice";
+    const isCorrect = Boolean(attempt.isCorrect);
+    attemptedQuestions.add(questionNumber);
+
+    if (isCorrect) {
+      correctAttemptCount += 1;
+      solvedQuestions.add(questionNumber);
+      if (wrongQuestions.has(questionNumber)) {
+        recoveredQuestions.add(questionNumber);
+      }
+    } else {
+      wrongAttemptCount += 1;
+      wrongQuestions.add(questionNumber);
+      const selectedAnswer = String(attempt.selectedAnswer ?? "").trim() || "빈 답";
+      const wrongStat = wrongByQuestion.get(questionNumber) ?? {
+        count: 0,
+        selectedAnswers: new Map<string, number>(),
+        latestSelectedAnswer: selectedAnswer,
+      };
+      wrongStat.count += 1;
+      wrongStat.latestSelectedAnswer = selectedAnswer;
+      wrongStat.selectedAnswers.set(selectedAnswer, (wrongStat.selectedAnswers.get(selectedAnswer) ?? 0) + 1);
+      wrongByQuestion.set(questionNumber, wrongStat);
+    }
+
+    const unit = unitStats.get(unitName) ?? { name: unitName, total: 0, attempts: 0, correct: 0 };
+    unit.attempts += 1;
+    if (isCorrect) unit.correct += 1;
+    unitStats.set(unitName, unit);
+
+    const kindStat = kindStats.get(kind) ?? { attempts: 0, correct: 0 };
+    kindStat.attempts += 1;
+    if (isCorrect) kindStat.correct += 1;
+    kindStats.set(kind, kindStat);
+
+    currentStreak = isCorrect ? currentStreak + 1 : 0;
+    maxCorrectStreak = Math.max(maxCorrectStreak, currentStreak);
+  }
+
+  const totalWrongAttempts = Array.from(wrongByQuestion.values()).reduce((sum, stat) => sum + stat.count, 0);
+  const unresolvedWrongCount = Array.from(wrongQuestions).filter((questionNumber) => !recoveredQuestions.has(questionNumber)).length;
+  const choice = kindStats.get("choice") ?? { attempts: 0, correct: 0 };
+  const short = kindStats.get("short") ?? { attempts: 0, correct: 0 };
+
+  return {
+    sheetId: Number(sheet.id),
+    title: String(sheet.title ?? ""),
+    pageLabel: sheet.pageLabel ? String(sheet.pageLabel) : "",
+    purpose: String(sheet.purpose ?? "workbook"),
+    questionCount: answers.length,
+    answeredCount,
+    progressRate,
+    attemptCount,
+    attemptedQuestionCount: attemptedQuestions.size,
+    solvedQuestionCount: solvedQuestions.size,
+    correctAttemptCount,
+    wrongAttemptCount,
+    unresolvedWrongCount,
+    overallAccuracy: attemptCount > 0 ? Math.round((correctAttemptCount / attemptCount) * 100) : 0,
+    choiceAccuracy: choice.attempts > 0 ? Math.round((choice.correct / choice.attempts) * 100) : 0,
+    shortAccuracy: short.attempts > 0 ? Math.round((short.correct / short.attempts) * 100) : 0,
+    recoveryRate: wrongQuestions.size > 0 ? Math.round((recoveredQuestions.size / wrongQuestions.size) * 100) : 0,
+    averageWrongAttempts: wrongQuestions.size > 0 ? Math.round((totalWrongAttempts / wrongQuestions.size) * 10) / 10 : 0,
+    maxCorrectStreak,
+    mostWrongQuestions: Array.from(wrongByQuestion.entries())
+      .map(([questionNumber, stat]) => {
+        const answer = answerByNumber.get(questionNumber);
+        return {
+          questionNumber,
+          displayNumber: displayNumberByQuestion.get(questionNumber) ?? questionNumber,
+          unitName: answer?.unitName?.trim() || "",
+          wrongCount: stat.count,
+          latestSelectedAnswer: stat.latestSelectedAnswer,
+          correctAnswer: answer?.answer ?? "",
+          topWrongAnswers: Array.from(stat.selectedAnswers.entries())
+            .sort((left, right) => right[1] - left[1])
+            .slice(0, 3)
+            .map(([answerText, count]) => ({ answer: answerText, count })),
+        };
+      })
+      .sort((left, right) => right.wrongCount - left.wrongCount || left.questionNumber - right.questionNumber)
+      .slice(0, 5),
+    unitAccuracy: Array.from(unitStats.values())
+      .map((unit) => ({
+        name: unit.name,
+        total: unit.total,
+        attempts: unit.attempts,
+        correct: unit.correct,
+        accuracy: unit.attempts > 0 ? Math.round((unit.correct / unit.attempts) * 100) : 0,
+      }))
+      .sort((left, right) => right.attempts - left.attempts || right.total - left.total)
+      .slice(0, 8),
+    recentAttempts: attemptRows
+      .slice(-6)
+      .reverse()
+      .map((attempt) => {
+        const questionNumber = Number(attempt.questionNumber);
+        const answer = answerByNumber.get(questionNumber);
+        return {
+          questionNumber,
+          displayNumber: displayNumberByQuestion.get(questionNumber) ?? questionNumber,
+          unitName: answer?.unitName?.trim() || "",
+          selectedAnswer: String(attempt.selectedAnswer ?? ""),
+          correctAnswer: String(attempt.correctAnswer ?? answer?.answer ?? ""),
+          isCorrect: Boolean(attempt.isCorrect),
+          createdAt: String(attempt.createdAt ?? ""),
+        };
+      }),
+  };
+}
+
 export async function getAdminSummary(adminEmail: string | null) {
   await assertAdminEmail(adminEmail);
   const sql = getDb();
