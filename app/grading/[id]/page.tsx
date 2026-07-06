@@ -276,12 +276,14 @@ export default function GradingPage() {
   const [clearingAttemptQuestion, setClearingAttemptQuestion] = useState<number | null>(null);
   const [clearingAllData, setClearingAllData] = useState(false);
   const [gradingAllWorkbook, setGradingAllWorkbook] = useState(false);
+  const [revealingWorkbookQuestion, setRevealingWorkbookQuestion] = useState<number | null>(null);
   const [workbookGradeToast, setWorkbookGradeToast] = useState<WorkbookGradeToast | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const autoGradeTimerRef = useRef<number | null>(null);
   const workbookAutoAdvanceTimerRef = useRef<number | null>(null);
   const workbookGradeToastTimerRef = useRef<number | null>(null);
   const workbookGradeToastIdRef = useRef(0);
+  const revealingWorkbookQuestionRef = useRef<number | null>(null);
 
   // OMR 기재용 메타 정보
   const [examineeTitle, setExamineeTitle] = useState("");
@@ -674,6 +676,13 @@ export default function GradingPage() {
     ? isWorkbookQuestionLocked(currentWorkbookItem.number)
     : false;
   const currentWorkbookAnswerBlocked = currentWorkbookLocked || currentWorkbookAnswerRevealed;
+  const currentWorkbookRevealPending = currentWorkbookItem
+    ? revealingWorkbookQuestion === currentWorkbookItem.number
+    : false;
+  const currentWorkbookCanRevealAnswer = Boolean(currentWorkbookItem) &&
+    !currentWorkbookLocked &&
+    !currentWorkbookAnswerRevealed &&
+    !currentWorkbookRevealPending;
   const attemptsByQuestion = useMemo(() => {
     const grouped = new Map<number, AnswerAttempt[]>();
     attemptHistory
@@ -839,6 +848,13 @@ export default function GradingPage() {
       setWorkbookGradeToast(null);
       workbookGradeToastTimerRef.current = null;
     }, 8500);
+  };
+
+  const clearWorkbookRevealPending = (questionNumber: number) => {
+    if (revealingWorkbookQuestionRef.current === questionNumber) {
+      revealingWorkbookQuestionRef.current = null;
+    }
+    setRevealingWorkbookQuestion((current) => (current === questionNumber ? null : current));
   };
 
   const recordWrongAttemptsForAnswers = (answers: Record<string | number, string>) => {
@@ -1209,27 +1225,34 @@ export default function GradingPage() {
   const revealCurrentWorkbookAnswer = () => {
     if (!currentWorkbookItem || !user || !activeSheet?.id) return;
     const sheetId = activeSheet.id;
-    if (currentWorkbookAnswerBlocked) return;
-    if (!confirm("이 문제를 포기 처리하고 정답을 확인할까요?")) return;
+    const questionNumber = currentWorkbookItem.number;
+    if (!currentWorkbookCanRevealAnswer || revealingWorkbookQuestionRef.current === questionNumber) return;
+
+    revealingWorkbookQuestionRef.current = questionNumber;
+    setRevealingWorkbookQuestion(questionNumber);
+    if (!confirm("이 문제를 포기 처리하고 정답을 확인할까요?")) {
+      clearWorkbookRevealPending(questionNumber);
+      return;
+    }
 
     clearWorkbookAutoAdvanceTimer();
     const nextAnswers = {
       ...userAnswers,
-      [currentWorkbookItem.number]: "",
+      [questionNumber]: "",
     };
     const nextSubmitted = {
       ...workbookSubmitted,
-      [currentWorkbookItem.number]: true,
+      [questionNumber]: true,
     };
 
     setUserAnswers(nextAnswers);
     setWorkbookSubmitted(nextSubmitted);
-    setRevealedWorkbookAnswers((prev) => ({ ...prev, [currentWorkbookItem.number]: true }));
+    setRevealedWorkbookAnswers((prev) => ({ ...prev, [questionNumber]: true }));
     void syncProgress(nextAnswers, false);
 
-    if (!isLatestAttemptUnchanged(attemptHistory, currentWorkbookItem.number, "포기", false, "workbook")) {
+    if (!isLatestAttemptUnchanged(attemptHistory, questionNumber, "포기", false, "workbook")) {
       const offlineAttempt = addOfflineAttempt(user.uid, sheetId, {
-        questionNumber: currentWorkbookItem.number,
+        questionNumber,
         selectedAnswer: "포기",
         isCorrect: false,
         mode: "workbook",
@@ -1238,7 +1261,7 @@ export default function GradingPage() {
       void recordAnswerAttempt({
         userId: user.uid,
         sheetId,
-        questionNumber: currentWorkbookItem.number,
+        questionNumber,
         selectedAnswer: "포기",
         mode: "workbook",
       })
@@ -1256,13 +1279,20 @@ export default function GradingPage() {
         .catch((error) => {
           console.error(error);
           setOfflineMode(true);
+        })
+        .finally(() => {
+          clearWorkbookRevealPending(questionNumber);
         });
+      return;
     }
+
+    clearWorkbookRevealPending(questionNumber);
   };
 
   const handleClearAttemptStack = async (questionNumber: number) => {
     if (!user || !activeSheet?.id || clearingAttemptQuestion !== null) return;
     setClearingAttemptQuestion(questionNumber);
+    clearWorkbookRevealPending(questionNumber);
     clearOfflineAttempts(user.uid, activeSheet.id, questionNumber);
     setAttemptHistory((prev) => prev.filter((attempt) => attempt.questionNumber !== questionNumber));
     setWorkbookSubmitted((prev) => ({ ...prev, [questionNumber]: false }));
@@ -1320,6 +1350,8 @@ export default function GradingPage() {
       setWorkbookSubmitted({});
       setRevealedWorkbookAnswers({});
       setAttemptHistory([]);
+      revealingWorkbookQuestionRef.current = null;
+      setRevealingWorkbookQuestion(null);
       setOmrRetrySnapshot(createEmptyOmrRetrySnapshot());
       moveToWorkbookIndex(0);
       moveToOmrMobileIndex(0);
@@ -1337,6 +1369,8 @@ export default function GradingPage() {
       setWorkbookSubmitted({});
       setRevealedWorkbookAnswers({});
       setAttemptHistory([]);
+      revealingWorkbookQuestionRef.current = null;
+      setRevealingWorkbookQuestion(null);
       setOmrRetrySnapshot(createEmptyOmrRetrySnapshot());
       moveToWorkbookIndex(0);
       moveToOmrMobileIndex(0);
@@ -1693,10 +1727,10 @@ export default function GradingPage() {
                   <button
                     type="button"
                     onClick={revealCurrentWorkbookAnswer}
-                    disabled={currentWorkbookAnswerBlocked}
+                    disabled={!currentWorkbookCanRevealAnswer}
                     className="px-5 py-2 border border-amber-400 bg-amber-50 text-xs font-bold text-amber-700 hover:bg-amber-100 cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
                   >
-                    답 포기하고 확인
+                    {currentWorkbookRevealPending ? "확인 중" : "답 포기하고 확인"}
                   </button>
                   <button
                     type="button"
@@ -1729,10 +1763,10 @@ export default function GradingPage() {
                     <button
                       type="button"
                       onClick={revealCurrentWorkbookAnswer}
-                      disabled={currentWorkbookAnswerBlocked}
+                      disabled={!currentWorkbookCanRevealAnswer}
                       className="h-12 border border-amber-400 bg-amber-50 text-sm font-black text-amber-700 disabled:opacity-45"
                     >
-                      포기 확인
+                      {currentWorkbookRevealPending ? "확인 중" : "포기 확인"}
                     </button>
                     <button
                       type="button"
