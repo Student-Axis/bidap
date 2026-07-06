@@ -128,56 +128,121 @@ export default function RoomsPage() {
     }
   };
 
+  const totalMembers = rooms.reduce((sum, room) => sum + room.memberCount, 0);
+  const totalSheets = rooms.reduce((sum, room) => sum + room.sheetCount, 0);
+
   return (
     <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
-      <header className="border-b border-[#d9ded4] bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-5">
+      <header className="border-b border-[#d9ded4] bg-[linear-gradient(135deg,#ffffff_0%,#f1f7ed_100%)]">
+        <div className="mx-auto grid max-w-7xl gap-4 px-3 py-5 sm:px-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-end">
           <div className="min-w-0">
-            <h1 className="text-lg font-black">스터디 방</h1>
-            <p className="mt-0.5 hidden text-xs font-bold text-[#667067] sm:block">초대 링크로 같이 풀고, 서로 풀이 퍼센트만 확인합니다.</p>
+            <p className="text-[11px] font-black uppercase tracking-[0.18em] text-[#5f7f62]">Study Rooms</p>
+            <h1 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">스터디 방</h1>
+            <p className="mt-2 max-w-2xl text-sm font-bold leading-6 text-[#667067]">
+              초대 링크로 같이 풀고, 공통 문제 진행률을 한눈에 확인합니다.
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={() => router.push("/")}
-            className="h-11 shrink-0 border border-[#cfd7cc] bg-white px-3 text-xs font-black text-[#566158]"
-          >
-            대시보드
-          </button>
+          <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-1">
+            <button
+              type="button"
+              onClick={() => setModalMode("create")}
+              className="h-12 border border-[#214832] bg-[#214832] px-4 text-sm font-black text-white shadow-sm"
+            >
+              새 방 만들기
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalMode("join")}
+              className="h-12 border border-[#214832] bg-white px-4 text-sm font-black text-[#214832]"
+            >
+              초대 입장
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/")}
+              className="h-12 border border-[#cfd7cc] bg-white px-4 text-sm font-black text-[#566158]"
+            >
+              대시보드
+            </button>
+          </div>
         </div>
       </header>
 
-      <section className="mx-auto max-w-7xl px-3 py-3 pb-28 sm:px-5 sm:py-4">
-        <section className="border border-[#cfd7cc] bg-white shadow-xs">
-          <div className="border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-3 sm:px-4">
-            <h2 className="text-base font-black">내 방</h2>
-            <p className="mt-0.5 text-xs font-bold text-[#667067]">
-              {rooms.length}개 참여 중 · 오른쪽 아래 +에서 방을 만들거나 초대로 입장
-            </p>
+      <section className="mx-auto max-w-7xl px-3 py-4 pb-28 sm:px-5 sm:py-5">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            ["참여 방", `${rooms.length}개`],
+            ["함께 공부하는 멤버", `${totalMembers}명`],
+            ["공통 문제", `${totalSheets}개`],
+          ].map(([label, value]) => (
+            <div key={label} className="border border-[#dfe4dc] bg-white px-4 py-3 shadow-xs">
+              <p className="text-[11px] font-black text-[#667067]">{label}</p>
+              <p className="mt-1 text-2xl font-black text-[#214832]">{value}</p>
+            </div>
+          ))}
+        </div>
+
+        <section className="mt-4">
+          <div className="flex items-end justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-lg font-black">내 방</h2>
+              <p className="mt-1 text-xs font-bold text-[#667067]">참여 중인 방을 선택해 공통 문제와 멤버 현황을 봅니다.</p>
+            </div>
           </div>
 
           {loading ? (
-            <BidapSkeleton variant="list" rows={3} />
+            <div className="mt-3 border border-[#cfd7cc] bg-white shadow-xs">
+              <BidapSkeleton variant="list" rows={3} />
+            </div>
           ) : rooms.length === 0 ? (
-            <p className="p-8 text-center text-xs font-bold text-[#667067]">아직 참여 중인 방이 없습니다.</p>
+            <div className="mt-3 border border-dashed border-[#b7c9b5] bg-white p-8 text-center shadow-xs">
+              <p className="text-base font-black text-[#214832]">아직 참여 중인 방이 없습니다.</p>
+              <p className="mt-2 text-xs font-bold leading-5 text-[#667067]">새 방을 만들거나 받은 초대 링크로 바로 입장하세요.</p>
+              <div className="mx-auto mt-4 grid max-w-sm gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setModalMode("create")}
+                  className="h-11 border border-[#214832] bg-[#214832] text-xs font-black text-white"
+                >
+                  방 만들기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalMode("join")}
+                  className="h-11 border border-[#214832] bg-white text-xs font-black text-[#214832]"
+                >
+                  초대 입장
+                </button>
+              </div>
+            </div>
           ) : (
-            <div className="divide-y divide-[#edf0ec]">
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {rooms.map((room) => (
                 <button
                   key={room.id}
                   type="button"
                   onClick={() => router.push(`/rooms/${room.id}`)}
-                  className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-[#fbfcfa] sm:p-4"
+                  className="group min-h-40 border border-[#dfe4dc] bg-white p-4 text-left shadow-xs transition hover:-translate-y-0.5 hover:border-[#9fbd9b] hover:shadow-sm"
                 >
-                  <div className="min-w-0">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <h3 className="truncate text-base font-black">{room.name}</h3>
-                      <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-1.5 py-0.5 text-[10px] font-black text-[#566158]">
+                  <div className="flex h-full flex-col">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="shrink-0 border border-[#cfd7cc] bg-[#f8fafc] px-2 py-1 text-[10px] font-black text-[#566158]">
                         {getRoleLabel(room.role)}
                       </span>
+                      <span className="text-xs font-black text-[#214832] transition group-hover:translate-x-0.5">열기</span>
                     </div>
-                    <p className="mt-1 text-xs font-bold text-[#667067]">멤버 {room.memberCount}명 · 공통 문제 {room.sheetCount}개</p>
+                    <h3 className="mt-4 line-clamp-2 text-xl font-black leading-6">{room.name}</h3>
+                    <div className="mt-auto grid grid-cols-2 gap-2 pt-5">
+                      <div className="bg-[#f8fafc] px-3 py-2">
+                        <p className="text-[10px] font-black text-[#667067]">멤버</p>
+                        <p className="mt-0.5 text-lg font-black text-[#17201b]">{room.memberCount}명</p>
+                      </div>
+                      <div className="bg-[#eef6e9] px-3 py-2">
+                        <p className="text-[10px] font-black text-[#667067]">공통 문제</p>
+                        <p className="mt-0.5 text-lg font-black text-[#214832]">{room.sheetCount}개</p>
+                      </div>
+                    </div>
                   </div>
-                  <span className="shrink-0 text-xs font-black text-[#214832]">열기</span>
                 </button>
               ))}
             </div>

@@ -186,15 +186,39 @@ export default function RoomDetailPage() {
     return <BidapSkeleton variant="stats" rows={5} fullScreen />;
   }
 
+  const onlineMemberCount = detail.members.filter((member) => member.isOnline).length;
+  const averageProgress = detail.members.length > 0
+    ? Math.round(detail.members.reduce((sum, member) => sum + member.progressPercent, 0) / detail.members.length)
+    : 0;
+  const totalQuestionCount = detail.sheets.reduce((sum, sheet) => sum + sheet.answerCount, 0);
+
   return (
     <main className="min-h-screen bg-[#f7f8f4] text-[#17201b]">
-      <header className="border-b border-[#d9ded4] bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:px-5">
+      <header className="border-b border-[#d9ded4] bg-[linear-gradient(135deg,#ffffff_0%,#f1f7ed_100%)]">
+        <div className="mx-auto grid max-w-7xl gap-4 px-3 py-5 sm:px-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
           <div className="min-w-0">
-            <p className="text-[11px] font-black text-[#214832]">{getRoleLabel(detail.room.myRole)}</p>
-            <h1 className="truncate text-lg font-black">{detail.room.name}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="border border-[#9fbd9b] bg-white px-2 py-1 text-[11px] font-black text-[#214832]">
+                {getRoleLabel(detail.room.myRole)}
+              </span>
+              <span className="text-[11px] font-black text-[#667067]">초대 코드 {detail.room.inviteToken.slice(0, 6)}...</span>
+            </div>
+            <h1 className="mt-2 truncate text-2xl font-black tracking-tight sm:text-3xl">{detail.room.name}</h1>
+            <div className="mt-4 grid gap-2 sm:grid-cols-4">
+              {[
+                ["멤버", `${detail.members.length}명`],
+                ["온라인", `${onlineMemberCount}명`],
+                ["공통 문제", `${detail.sheets.length}개`],
+                ["평균 진행", `${averageProgress}%`],
+              ].map(([label, value]) => (
+                <div key={label} className="border border-[#dfe4dc] bg-white/85 px-3 py-2 shadow-xs">
+                  <p className="text-[10px] font-black text-[#667067]">{label}</p>
+                  <p className="mt-0.5 text-lg font-black text-[#214832]">{value}</p>
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="flex shrink-0 flex-wrap justify-end gap-2">
+          <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
             <button
               type="button"
               onClick={() => user && void loadRoom(user.uid, { silent: true })}
@@ -206,7 +230,7 @@ export default function RoomDetailPage() {
             <button
               type="button"
               onClick={() => router.push(`/rooms/${roomId}/manage`)}
-              className="h-11 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832]"
+              className="h-11 border border-[#214832] bg-[#214832] px-3 text-xs font-black text-white"
             >
               방 관리
             </button>
@@ -230,16 +254,18 @@ export default function RoomDetailPage() {
 
       <section className="mx-auto max-w-7xl px-3 py-3 sm:px-5 sm:py-4">
         <div className="grid gap-3">
-          <section className="border border-[#cfd7cc] bg-white shadow-xs">
-            <div className="border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-3 sm:px-4">
-              <h2 className="text-base font-black">친구들 풀이 퍼센트</h2>
-              <p className="mt-0.5 text-xs font-bold text-[#667067]">
+          <section>
+            <div className="flex items-end justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-lg font-black">친구들 풀이 퍼센트</h2>
+                <p className="mt-1 text-xs font-bold text-[#667067]">
                 {canViewAccuracy ? "관리자는 진행률과 정답률을 함께 봅니다." : "멤버도 진행률을 함께 봅니다."}
-              </p>
+                </p>
+              </div>
             </div>
-            <div className="divide-y divide-[#edf0ec]">
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {detail.members.map((member) => (
-                <div key={member.userId} className="p-3 sm:p-4">
+                <article key={member.userId} className="border border-[#dfe4dc] bg-white p-4 shadow-xs">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex min-w-0 items-center gap-2">
@@ -251,7 +277,7 @@ export default function RoomDetailPage() {
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-sm font-black text-[#214832]">{member.progressPercent}%</span>
+                      <span className="text-2xl font-black text-[#214832]">{member.progressPercent}%</span>
                     </div>
                   </div>
                   <div className="mt-2 flex flex-wrap gap-2 text-[11px] font-black">
@@ -275,7 +301,7 @@ export default function RoomDetailPage() {
                   <div className="mt-2 h-2 overflow-hidden bg-[#e5e9e2]">
                     <div className="h-full bg-[#214832]" style={{ width: `${member.progressPercent}%` }} />
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           </section>
@@ -329,7 +355,9 @@ export default function RoomDetailPage() {
             <div className="flex items-center justify-between gap-3 border-b border-[#dfe4dc] bg-[#fbfcfa] px-3 py-3 sm:px-4">
               <div className="min-w-0">
                 <h2 className="text-base font-black">공통 문제집과 모고</h2>
-                <p className="mt-0.5 text-xs font-bold text-[#667067]">{detail.sheets.length}개 진행 중</p>
+                <p className="mt-0.5 text-xs font-bold text-[#667067]">
+                  {detail.sheets.length}개 진행 중 · 총 {totalQuestionCount}문항
+                </p>
               </div>
               <button
                 type="button"
@@ -344,7 +372,7 @@ export default function RoomDetailPage() {
             ) : (
               <div className="grid gap-3 p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-3">
                 {detail.sheets.map((sheet) => (
-                  <article key={sheet.roomSheetId} className="border border-[#dfe4dc] bg-white p-3">
+                  <article key={sheet.roomSheetId} className="flex min-h-72 flex-col border border-[#dfe4dc] bg-white p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h3 className="line-clamp-2 text-sm font-black">{sheet.title}</h3>
@@ -378,23 +406,25 @@ export default function RoomDetailPage() {
                         </div>
                       ))}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => router.push(`/grading/${sheet.id}?mode=${sheet.purpose ?? "workbook"}&room=${roomId}`)}
-                      className="mt-3 h-11 w-full border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832]"
-                    >
-                      풀기
-                    </button>
-                    {(sheet.purpose === "mock" || sheet.purpose === "exam") && (
+                    <div className="mt-auto grid gap-2 pt-3">
                       <button
                         type="button"
-                        onClick={() => void handleStartTogether(sheet)}
-                        disabled={startingSheetId === sheet.id}
-                        className="mt-2 h-11 w-full border border-[#214832] bg-[#214832] text-xs font-black text-white disabled:opacity-45"
+                        onClick={() => router.push(`/grading/${sheet.id}?mode=${sheet.purpose ?? "workbook"}&room=${roomId}`)}
+                        className="h-11 w-full border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832]"
                       >
-                        {startingSheetId === sheet.id ? "시험방 생성 중..." : "같이 시험"}
+                        풀기
                       </button>
-                    )}
+                      {(sheet.purpose === "mock" || sheet.purpose === "exam") && (
+                        <button
+                          type="button"
+                          onClick={() => void handleStartTogether(sheet)}
+                          disabled={startingSheetId === sheet.id}
+                          className="h-11 w-full border border-[#214832] bg-[#214832] text-xs font-black text-white disabled:opacity-45"
+                        >
+                          {startingSheetId === sheet.id ? "시험방 생성 중..." : "같이 시험"}
+                        </button>
+                      )}
+                    </div>
                   </article>
                 ))}
               </div>
