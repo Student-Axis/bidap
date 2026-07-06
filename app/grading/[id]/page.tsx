@@ -837,21 +837,19 @@ export default function GradingPage() {
     void syncProgress(answers, true);
   };
 
-  const scheduleAutoGradeIfLastQuestion = (
-    questionNumber: number,
-    value: string,
-    nextAnswers: Record<string | number, string>,
-  ) => {
-    if (studyMode === "workbook" || answersList.length === 0 || !value.trim()) {
-      return;
-    }
-
-    const lastQuestion = answersList[answersList.length - 1];
-    if (lastQuestion.number !== questionNumber) {
-      return;
-    }
-
+  const scheduleAutoGradeIfAllAnswered = (nextAnswers: Record<string | number, string>) => {
     clearAutoGradeTimer();
+    if (studyMode === "workbook" || answersList.length === 0) {
+      return;
+    }
+
+    const allAnswered = answersList.every((item) =>
+      String(nextAnswers[item.number] ?? nextAnswers[String(item.number)] ?? "").trim() !== "",
+    );
+    if (!allAnswered) {
+      return;
+    }
+
     autoGradeTimerRef.current = window.setTimeout(() => {
       gradeOmrAnswers(nextAnswers);
     }, 1000);
@@ -921,7 +919,7 @@ export default function GradingPage() {
     }
     const nextGradedState = studyMode === "workbook" ? workbookStats.complete : false;
     void syncProgress(next, nextGradedState);
-    scheduleAutoGradeIfLastQuestion(num, val, next);
+    scheduleAutoGradeIfAllAnswered(next);
   };
 
   const updateWorkbookAnswerKind = (questionNumber: number, kind: "choice" | "short") => {
