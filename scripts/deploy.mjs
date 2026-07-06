@@ -10,6 +10,7 @@ const trackedFiles = [
   path.join(rootDir, "package.json"),
   path.join(rootDir, "package-lock.json"),
   path.join(rootDir, "lib", "version.ts"),
+  path.join(rootDir, "public", "sw.js"),
 ];
 
 function snapshotFiles() {

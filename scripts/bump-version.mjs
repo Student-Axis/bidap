@@ -6,6 +6,7 @@ const rootDir = process.cwd();
 const packagePath = path.join(rootDir, "package.json");
 const lockPath = path.join(rootDir, "package-lock.json");
 const versionPath = path.join(rootDir, "lib", "version.ts");
+const serviceWorkerPath = path.join(rootDir, "public", "sw.js");
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -52,6 +53,14 @@ export function bumpVersion({ release = "patch", dryRun = false } = {}) {
     versionPath,
     `export const APP_VERSION = "${next}";\n`,
   );
+
+  if (fs.existsSync(serviceWorkerPath)) {
+    const serviceWorker = fs.readFileSync(serviceWorkerPath, "utf8");
+    fs.writeFileSync(
+      serviceWorkerPath,
+      serviceWorker.replace(/const CACHE_NAME = "bidap-pwa-v[^"]+";/, `const CACHE_NAME = "bidap-pwa-v${next}";`),
+    );
+  }
 
   return { current, next };
 }
