@@ -1508,6 +1508,42 @@ export async function recordAnswerAttempt(data: {
 
   const correctAnswer = answer.answer.trim();
   const isCorrect = cleanSelectedAnswer === correctAnswer;
+  const attemptMode = normalizeAttemptMode(data.mode);
+  const latestAttempts = await sql`
+    SELECT
+      id,
+      question_number as "questionNumber",
+      selected_answer as "selectedAnswer",
+      correct_answer as "correctAnswer",
+      is_correct as "isCorrect",
+      mode,
+      created_at as "createdAt"
+    FROM answer_attempts
+    WHERE user_id = ${data.userId}
+      AND sheet_id = ${data.sheetId}
+      AND question_number = ${questionNumber}
+      AND mode = ${attemptMode}
+    ORDER BY created_at DESC, id DESC
+    LIMIT 1
+  `;
+  const latestAttempt = latestAttempts[0];
+
+  if (
+    latestAttempt &&
+    String(latestAttempt.selectedAnswer ?? "").trim() === cleanSelectedAnswer &&
+    String(latestAttempt.correctAnswer ?? "").trim() === correctAnswer &&
+    Boolean(latestAttempt.isCorrect) === isCorrect
+  ) {
+    return {
+      id: latestAttempt.id,
+      questionNumber: latestAttempt.questionNumber,
+      selectedAnswer: latestAttempt.selectedAnswer,
+      isCorrect: latestAttempt.isCorrect,
+      mode: latestAttempt.mode,
+      createdAt: latestAttempt.createdAt,
+    };
+  }
+
   const result = await sql`
     INSERT INTO answer_attempts (
       user_id,
@@ -1525,7 +1561,7 @@ export async function recordAnswerAttempt(data: {
       ${cleanSelectedAnswer},
       ${correctAnswer},
       ${isCorrect},
-      ${normalizeAttemptMode(data.mode)}
+      ${attemptMode}
     )
     RETURNING
       id,

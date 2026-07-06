@@ -207,6 +207,43 @@ function formatWrongNumbers(numbers: number[]) {
   return restCount > 0 ? `${shown}번 외 ${restCount}개` : `${shown}번`;
 }
 
+function normalizeClientAttemptMode(mode: string | undefined) {
+  return mode === "mock" || mode === "exam" || mode === "room_exam" ? mode : "workbook";
+}
+
+function isLatestAttemptUnchanged(
+  attempts: AnswerAttempt[],
+  questionNumber: number,
+  selectedAnswer: string,
+  isCorrect: boolean,
+  mode: string,
+) {
+  const targetMode = normalizeClientAttemptMode(mode);
+  const latestAttempt = attempts.find(
+    (attempt) =>
+      attempt.questionNumber === questionNumber &&
+      normalizeClientAttemptMode(attempt.mode) === targetMode,
+  );
+
+  return Boolean(
+    latestAttempt &&
+    latestAttempt.selectedAnswer.trim() === selectedAnswer.trim() &&
+    latestAttempt.isCorrect === isCorrect,
+  );
+}
+
+function mergeSyncedAttempt(
+  attempts: AnswerAttempt[],
+  attempt: AnswerAttempt,
+  optimisticAttemptId?: number,
+) {
+  const withoutDuplicate = attempts.filter(
+    (item) => item.id !== attempt.id && item.id !== optimisticAttemptId,
+  );
+
+  return [attempt, ...withoutDuplicate].slice(0, 300);
+}
+
 export default function GradingPage() {
   const router = useRouter();
   const params = useParams();
@@ -739,6 +776,7 @@ export default function GradingPage() {
   const recordWrongAttemptsForAnswers = (answers: Record<string | number, string>) => {
     if (!user || !activeSheet?.id) return;
 
+    let pendingAttemptHistory = attemptHistory;
     const wrongAnswers = answersList
       .map((item) => {
         const selectedAnswer = String(answers[item.number] ?? answers[String(item.number)] ?? "").trim();
@@ -747,13 +785,18 @@ export default function GradingPage() {
       .filter(({ item, selectedAnswer }) => selectedAnswer !== "" && selectedAnswer !== item.answer.trim());
 
     wrongAnswers.forEach(({ item, selectedAnswer }) => {
+      if (isLatestAttemptUnchanged(pendingAttemptHistory, item.number, selectedAnswer, false, studyMode)) {
+        return;
+      }
+
       const offlineAttempt = addOfflineAttempt(user.uid, activeSheet.id as number, {
         questionNumber: item.number,
         selectedAnswer,
         isCorrect: false,
         mode: studyMode,
       });
-      setAttemptHistory((prev) => [offlineAttempt as AnswerAttempt, ...prev].slice(0, 300));
+      pendingAttemptHistory = mergeSyncedAttempt(pendingAttemptHistory, offlineAttempt as AnswerAttempt);
+      setAttemptHistory((prev) => mergeSyncedAttempt(prev, offlineAttempt as AnswerAttempt));
       void recordAnswerAttempt({
         userId: user.uid,
         sheetId: activeSheet.id as number,
@@ -762,10 +805,14 @@ export default function GradingPage() {
         mode: studyMode,
       })
         .then((attempt) => {
+          const syncedAttempt = attempt as AnswerAttempt;
           saveOfflineAttempts(user.uid, activeSheet.id as number, [
-            attempt as AnswerAttempt,
-            ...getOfflineAttempts(user.uid, activeSheet.id as number).filter((item) => item.id !== offlineAttempt.id),
+            syncedAttempt,
+            ...getOfflineAttempts(user.uid, activeSheet.id as number).filter(
+              (item) => item.id !== offlineAttempt.id && item.id !== syncedAttempt.id,
+            ),
           ]);
+          setAttemptHistory((prev) => mergeSyncedAttempt(prev, syncedAttempt, offlineAttempt.id));
           setOfflineMode(false);
         })
         .catch((error) => {
@@ -935,31 +982,37 @@ export default function GradingPage() {
         : value !== "" && value === item.answer.trim();
     });
     void syncProgress(nextAnswers, willComplete);
-    const offlineAttempt = addOfflineAttempt(user.uid, sheetId, {
-      questionNumber: currentWorkbookItem.number,
-      selectedAnswer: submittedAnswer,
-      isCorrect: isCorrectNow,
-      mode: "workbook",
-    });
-    setAttemptHistory((prev) => [offlineAttempt as AnswerAttempt, ...prev].slice(0, 300));
-    void recordAnswerAttempt({
-      userId: user.uid,
-      sheetId,
-      questionNumber: currentWorkbookItem.number,
-      selectedAnswer: submittedAnswer,
-      mode: "workbook",
-      })
-      .then((attempt) => {
-        saveOfflineAttempts(user.uid, sheetId, [
-          attempt as AnswerAttempt,
-          ...getOfflineAttempts(user.uid, sheetId).filter((item) => item.id !== offlineAttempt.id),
-        ]);
-        setOfflineMode(false);
-      })
-      .catch((error) => {
-        console.error(error);
-        setOfflineMode(true);
+    if (!isLatestAttemptUnchanged(attemptHistory, currentWorkbookItem.number, submittedAnswer, isCorrectNow, "workbook")) {
+      const offlineAttempt = addOfflineAttempt(user.uid, sheetId, {
+        questionNumber: currentWorkbookItem.number,
+        selectedAnswer: submittedAnswer,
+        isCorrect: isCorrectNow,
+        mode: "workbook",
       });
+      setAttemptHistory((prev) => mergeSyncedAttempt(prev, offlineAttempt as AnswerAttempt));
+      void recordAnswerAttempt({
+        userId: user.uid,
+        sheetId,
+        questionNumber: currentWorkbookItem.number,
+        selectedAnswer: submittedAnswer,
+        mode: "workbook",
+      })
+        .then((attempt) => {
+          const syncedAttempt = attempt as AnswerAttempt;
+          saveOfflineAttempts(user.uid, sheetId, [
+            syncedAttempt,
+            ...getOfflineAttempts(user.uid, sheetId).filter(
+              (item) => item.id !== offlineAttempt.id && item.id !== syncedAttempt.id,
+            ),
+          ]);
+          setAttemptHistory((prev) => mergeSyncedAttempt(prev, syncedAttempt, offlineAttempt.id));
+          setOfflineMode(false);
+        })
+        .catch((error) => {
+          console.error(error);
+          setOfflineMode(true);
+        });
+    }
 
     if (isCorrectNow && currentWorkbookWrongAttempts.length > 0 && workbookIndex < answersList.length - 1) {
       scheduleWorkbookCorrectAdvance(workbookIndex, nextAnswers, nextSubmitted);
@@ -990,7 +1043,9 @@ export default function GradingPage() {
     setGradingAllWorkbook(true);
     const nextAnswers = { ...userAnswers };
     const nextSubmitted = { ...workbookSubmitted };
+    const attemptRecords: Array<{ item: ExtractedAnswer; selectedAnswer: string; offlineAttempt: AnswerAttempt }> = [];
     const offlineAttempts: AnswerAttempt[] = [];
+    let pendingAttemptHistory = attemptHistory;
 
     const gradedTargets = targets.map(({ item, selectedAnswer }) => ({
       item,
@@ -1006,6 +1061,10 @@ export default function GradingPage() {
         nextAnswers[item.number] = "";
       }
 
+      if (isLatestAttemptUnchanged(pendingAttemptHistory, item.number, selectedAnswer, isCorrect, "workbook")) {
+        return;
+      }
+
       const offlineAttempt = addOfflineAttempt(user.uid, sheetId, {
         questionNumber: item.number,
         selectedAnswer,
@@ -1013,6 +1072,8 @@ export default function GradingPage() {
         mode: "workbook",
       }) as AnswerAttempt;
       offlineAttempts.push(offlineAttempt);
+      attemptRecords.push({ item, selectedAnswer, offlineAttempt });
+      pendingAttemptHistory = mergeSyncedAttempt(pendingAttemptHistory, offlineAttempt);
     });
 
     const willComplete = answersList.every((item) => {
@@ -1022,12 +1083,14 @@ export default function GradingPage() {
 
     setUserAnswers(nextAnswers);
     setWorkbookSubmitted(nextSubmitted);
-    setAttemptHistory((prev) => [...offlineAttempts, ...prev].slice(0, 300));
+    if (offlineAttempts.length > 0) {
+      setAttemptHistory(pendingAttemptHistory);
+    }
     void syncProgress(nextAnswers, willComplete);
 
     try {
       const serverAttempts = await Promise.all(
-        targets.map(({ item, selectedAnswer }) =>
+        attemptRecords.map(({ item, selectedAnswer }) =>
           recordAnswerAttempt({
             userId: user.uid,
             sheetId,
@@ -1037,13 +1100,26 @@ export default function GradingPage() {
           }),
         ),
       );
-      saveOfflineAttempts(user.uid, sheetId, [
-        ...(serverAttempts as AnswerAttempt[]),
-        ...getOfflineAttempts(user.uid, sheetId).filter(
-          (attempt) => !offlineAttempts.some((offlineAttempt) => offlineAttempt.id === attempt.id),
-        ),
-      ]);
-      setOfflineMode(false);
+      const syncedAttempts = serverAttempts as AnswerAttempt[];
+      if (syncedAttempts.length > 0) {
+        saveOfflineAttempts(
+          user.uid,
+          sheetId,
+          syncedAttempts.reduce<AnswerAttempt[]>(
+            (attempts, attempt, index) =>
+              mergeSyncedAttempt(attempts, attempt, attemptRecords[index].offlineAttempt.id),
+            getOfflineAttempts(user.uid, sheetId),
+          ),
+        );
+        setAttemptHistory((prev) =>
+          syncedAttempts.reduce<AnswerAttempt[]>(
+            (attempts, attempt, index) =>
+              mergeSyncedAttempt(attempts, attempt, attemptRecords[index].offlineAttempt.id),
+            prev,
+          ),
+        );
+        setOfflineMode(false);
+      }
     } catch (error) {
       console.error(error);
       setOfflineMode(true);
@@ -1085,31 +1161,37 @@ export default function GradingPage() {
     setRevealedWorkbookAnswers((prev) => ({ ...prev, [currentWorkbookItem.number]: true }));
     void syncProgress(nextAnswers, false);
 
-    const offlineAttempt = addOfflineAttempt(user.uid, sheetId, {
-      questionNumber: currentWorkbookItem.number,
-      selectedAnswer: "포기",
-      isCorrect: false,
-      mode: "workbook",
-    });
-    setAttemptHistory((prev) => [offlineAttempt as AnswerAttempt, ...prev].slice(0, 300));
-    void recordAnswerAttempt({
-      userId: user.uid,
-      sheetId,
-      questionNumber: currentWorkbookItem.number,
-      selectedAnswer: "포기",
-      mode: "workbook",
-    })
-      .then((attempt) => {
-        saveOfflineAttempts(user.uid, sheetId, [
-          attempt as AnswerAttempt,
-          ...getOfflineAttempts(user.uid, sheetId).filter((item) => item.id !== offlineAttempt.id),
-        ]);
-        setOfflineMode(false);
-      })
-      .catch((error) => {
-        console.error(error);
-        setOfflineMode(true);
+    if (!isLatestAttemptUnchanged(attemptHistory, currentWorkbookItem.number, "포기", false, "workbook")) {
+      const offlineAttempt = addOfflineAttempt(user.uid, sheetId, {
+        questionNumber: currentWorkbookItem.number,
+        selectedAnswer: "포기",
+        isCorrect: false,
+        mode: "workbook",
       });
+      setAttemptHistory((prev) => mergeSyncedAttempt(prev, offlineAttempt as AnswerAttempt));
+      void recordAnswerAttempt({
+        userId: user.uid,
+        sheetId,
+        questionNumber: currentWorkbookItem.number,
+        selectedAnswer: "포기",
+        mode: "workbook",
+      })
+        .then((attempt) => {
+          const syncedAttempt = attempt as AnswerAttempt;
+          saveOfflineAttempts(user.uid, sheetId, [
+            syncedAttempt,
+            ...getOfflineAttempts(user.uid, sheetId).filter(
+              (item) => item.id !== offlineAttempt.id && item.id !== syncedAttempt.id,
+            ),
+          ]);
+          setAttemptHistory((prev) => mergeSyncedAttempt(prev, syncedAttempt, offlineAttempt.id));
+          setOfflineMode(false);
+        })
+        .catch((error) => {
+          console.error(error);
+          setOfflineMode(true);
+        });
+    }
   };
 
   const handleClearAttemptStack = async (questionNumber: number) => {

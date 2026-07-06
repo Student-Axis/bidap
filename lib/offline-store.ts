@@ -131,7 +131,7 @@ export function addOfflineAttempt(userId: string, sheetId: number, attempt: Omit
   const attempts = getOfflineAttempts(userId, sheetId);
   const nextAttempt = {
     ...attempt,
-    id: Date.now(),
+    id: Date.now() * 1000 + Math.floor(Math.random() * 1000),
     createdAt: new Date().toISOString(),
   };
   saveOfflineAttempts(userId, sheetId, [nextAttempt, ...attempts]);
