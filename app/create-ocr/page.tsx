@@ -28,6 +28,18 @@ type ScanResult = {
   ocrText?: string;
 };
 
+type OcrPreviewItem = {
+  name: string;
+  size: number;
+  type: string;
+  url: string | null;
+};
+
+type OcrScanPiece = {
+  file: File;
+  result: ScanResult;
+};
+
 type SheetPurpose = "workbook" | "mock" | "exam";
 type MockSubject = "korean" | "math" | "english" | "history" | "inquiry";
 type MockMathGrade = "high12" | "high3";
@@ -50,6 +62,23 @@ function formatFileSize(bytes: number) {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)}KB`;
   return `${bytes}B`;
+}
+
+function formatSelectedFilesLabel(files: File[]) {
+  const totalSize = files.reduce((sum, file) => sum + file.size, 0);
+  if (files.length === 1) {
+    return `${files[0].name} · ${formatFileSize(files[0].size)}`;
+  }
+
+  return `${files.length}개 파일 · ${formatFileSize(totalSize)} · ${files[0].name} 외 ${files.length - 1}개`;
+}
+
+function revokePreviewItems(items: OcrPreviewItem[]) {
+  items.forEach((item) => {
+    if (item.url) {
+      URL.revokeObjectURL(item.url);
+    }
+  });
 }
 
 function isMathShortAnswer(questionNumber: number, grade: MockMathGrade) {
@@ -172,6 +201,69 @@ function getDisplayQuestionNumber(answers: ExtractedAnswer[], item: ExtractedAns
   return unitStartIndex >= 0 ? index - unitStartIndex + 1 : item.number;
 }
 
+function inferColumnCount(answerCount: number) {
+  return answerCount >= 80 ? 5 : answerCount >= 40 ? 4 : answerCount >= 20 ? 2 : 1;
+}
+
+function mergeOcrScanPieces(pieces: OcrScanPiece[], scanMode: OcrScanMode): ScanResult {
+  if (pieces.length === 1) {
+    return pieces[0].result;
+  }
+
+  const usedNumbers = new Set<number>();
+  const mergedAnswers: ExtractedAnswer[] = [];
+  let maxNumber = 0;
+
+  pieces.forEach(({ result }) => {
+    const hasOverlap = result.answers.some((item) => usedNumbers.has(item.number));
+    const nextStartNumber = maxNumber + 1;
+
+    result.answers.forEach((item, index) => {
+      const nextNumber = hasOverlap ? nextStartNumber + index : item.number;
+      usedNumbers.add(nextNumber);
+      maxNumber = Math.max(maxNumber, nextNumber);
+      mergedAnswers.push({
+        ...item,
+        number: nextNumber,
+      });
+    });
+  });
+
+  const columns = inferColumnCount(mergedAnswers.length);
+  const perColumn = Math.max(1, Math.ceil(mergedAnswers.length / columns));
+  const answers = mergedAnswers.map((item, index) => ({
+    ...item,
+    column: Math.floor(index / perColumn) + 1,
+  }));
+  const answerNumbers = answers.map((item) => item.number);
+  const firstNumber = Math.min(...answerNumbers);
+  const lastNumber = Math.max(...answerNumbers);
+  const warningSet = new Set<string>();
+  pieces.forEach(({ result }) => result.warnings.forEach((warning) => warningSet.add(warning)));
+  const fileSummary = pieces.length <= 4
+    ? pieces.map(({ file }) => file.name).join(", ")
+    : `${pieces.slice(0, 3).map(({ file }) => file.name).join(", ")} 외 ${pieces.length - 3}개`;
+
+  return {
+    title: scanMode === "solution" ? `AI 해설지 스캔 ${pieces.length}장` : `AI 빠답 스캔 ${pieces.length}장`,
+    pageLabel: `${firstNumber}-${lastNumber}`,
+    columns,
+    answers,
+    warnings: [
+      `${pieces.length}개 파일을 선택 순서대로 병합했습니다.`,
+      `병합 파일: ${fileSummary}`,
+      ...Array.from(warningSet),
+    ],
+    ocrText: JSON.stringify({
+      mergedFiles: pieces.map(({ file, result }) => ({
+        fileName: file.name,
+        pageLabel: result.pageLabel,
+        ocrText: result.ocrText,
+      })),
+    }),
+  };
+}
+
 export default function CreateOcrPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
@@ -181,7 +273,7 @@ export default function CreateOcrPage() {
   const [ocrProgress, setOcrProgress] = useState(0);
   const [ocrScanLabel, setOcrScanLabel] = useState("대기 중");
   const [ocrResult, setOcrResult] = useState<ScanResult | null>(null);
-  const [ocrPreviewUrl, setOcrPreviewUrl] = useState<string | null>(null);
+  const [ocrPreviewItems, setOcrPreviewItems] = useState<OcrPreviewItem[]>([]);
   const [ocrFileLabel, setOcrFileLabel] = useState("");
   const [ocrTitleInput, setOcrTitleInput] = useState("");
   const [saving, setSaving] = useState(false);
@@ -204,39 +296,59 @@ export default function CreateOcrPage() {
     return () => unsubscribe();
   }, [router]);
 
-  const runOcrProcessing = async (file: File) => {
+  useEffect(() => () => {
+    revokePreviewItems(ocrPreviewItems);
+  }, [ocrPreviewItems]);
+
+  const runOcrProcessing = async (files: File[]) => {
+    if (files.length === 0) return;
+
     setOcrStatus("scanning");
     setOcrScanLabel(ocrScanMode === "solution" ? "AI 해설지 스캔 준비 중" : "AI 빠답 스캔 준비 중");
     setOcrProgress(1);
     setOcrResult(null);
 
     try {
-      if (file.size > 12 * 1024 * 1024) {
-        throw new Error("파일이 너무 큽니다. 12MB 이하 이미지/PDF로 업로드해 주세요.");
+      const scanPieces: OcrScanPiece[] = [];
+
+      for (let index = 0; index < files.length; index += 1) {
+        const file = files[index];
+        const filePrefix = files.length > 1 ? `${index + 1}/${files.length} · ` : "";
+        const baseProgress = (index / files.length) * 100;
+
+        if (file.size > 12 * 1024 * 1024) {
+          throw new Error(`${file.name} 파일이 너무 큽니다. 12MB 이하 이미지/PDF로 업로드해 주세요.`);
+        }
+
+        setOcrProgress(Math.max(1, Math.round(baseProgress + 15 / files.length)));
+        setOcrScanLabel(`${filePrefix}${file.type === "application/pdf" ? "PDF를 AI 입력으로 변환 중" : "파일을 AI 입력으로 변환 중"}`);
+        const dataUrl = await readImageAsOptimizedDataUrl(file);
+        setOcrProgress(Math.round(baseProgress + 35 / files.length));
+        setOcrScanLabel(
+          `${filePrefix}${
+            ocrScanMode === "solution"
+              ? "AI가 해설지에서 최종 정답만 찾는 중"
+              : file.type === "application/pdf"
+                ? "AI가 PDF 답지를 읽고 JSON으로 정리 중"
+                : "AI가 이미지를 읽고 JSON 정답 데이터로 정리 중"
+          }`,
+        );
+        const parsed = await extractAnswersWithVision({
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+          dataUrl,
+          scanMode: ocrScanMode,
+        });
+        scanPieces.push({ file, result: parsed });
+        setOcrProgress(Math.min(98, Math.round(((index + 1) / files.length) * 100)));
       }
 
-      setOcrProgress(15);
-      setOcrScanLabel(file.type === "application/pdf" ? "PDF를 AI 입력으로 변환 중" : "파일을 AI 입력으로 변환 중");
-      const dataUrl = await readImageAsOptimizedDataUrl(file);
-      setOcrProgress(35);
-      setOcrScanLabel(
-        ocrScanMode === "solution"
-          ? "AI가 해설지에서 최종 정답만 찾는 중"
-          : file.type === "application/pdf"
-            ? "AI가 PDF 답지를 읽고 JSON으로 정리 중"
-            : "AI가 이미지를 읽고 JSON 정답 데이터로 정리 중",
-      );
-      const parsed = await extractAnswersWithVision({
-        fileName: file.name,
-        mimeType: file.type || "application/octet-stream",
-        dataUrl,
-        scanMode: ocrScanMode,
-      });
+      const parsed = mergeOcrScanPieces(scanPieces, ocrScanMode);
       setOcrResult(parsed);
       setOcrTitleInput((prev) => prev.trim() || getAutoOcrTitle(parsed));
       setOcrProgress(100);
       setOcrStatus("ready");
-      setOcrScanLabel("스캔 완료");
+      setOcrScanLabel(files.length > 1 ? `${files.length}개 파일 스캔 완료` : "스캔 완료");
     } catch (e) {
       console.error(e);
       alert(e instanceof Error ? e.message : "AI 스캔 실패");
@@ -295,14 +407,21 @@ export default function CreateOcrPage() {
     }
   };
 
-  const handlePickedFile = (file: File | undefined) => {
-    if (!file) return;
-    if (ocrPreviewUrl) {
-      URL.revokeObjectURL(ocrPreviewUrl);
-    }
-    setOcrFileLabel(`${file.name} · ${formatFileSize(file.size)}`);
-    setOcrPreviewUrl(file.type.startsWith("image/") ? URL.createObjectURL(file) : null);
-    void runOcrProcessing(file);
+  const handlePickedFiles = (fileList: FileList | File[] | null | undefined) => {
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0) return;
+
+    setOcrFileLabel(formatSelectedFilesLabel(files));
+    setOcrPreviewItems((previous) => {
+      revokePreviewItems(previous);
+      return files.map((file) => ({
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        url: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+      }));
+    });
+    void runOcrProcessing(files);
   };
 
   const detectedUnits = ocrResult ? summarizeDetectedUnits(ocrResult.answers) : [];
@@ -353,9 +472,32 @@ export default function CreateOcrPage() {
             </div>
 
             <div className="relative min-h-[300px] overflow-hidden border border-[#232a25] bg-[#1d241f] flex items-center justify-center">
-              {ocrPreviewUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={ocrPreviewUrl} alt="지면 사진" className="w-full h-full object-cover" />
+              {ocrPreviewItems.length > 0 ? (
+                <div className={`grid h-full min-h-[300px] w-full gap-2 bg-[#101612] p-2 ${ocrPreviewItems.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+                  {ocrPreviewItems.slice(0, 4).map((item, index) => (
+                    <div key={`${item.name}-${index}`} className="relative overflow-hidden bg-[#fbfcfa]">
+                      {item.url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={item.url} alt={`${item.name} 미리보기`} className="h-full min-h-[136px] w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full min-h-[136px] flex-col items-center justify-center gap-2 px-3 text-center">
+                          <span className="rounded-full border border-[#cfd7cc] bg-white px-3 py-1 text-[11px] font-black text-[#214832]">
+                            PDF
+                          </span>
+                          <span className="max-w-full truncate text-xs font-black text-[#566158]">{item.name}</span>
+                        </div>
+                      )}
+                      <span className="absolute left-2 top-2 rounded-full bg-[#101612]/75 px-2 py-0.5 text-[10px] font-black text-white">
+                        {index + 1}
+                      </span>
+                    </div>
+                  ))}
+                  {ocrPreviewItems.length > 4 && (
+                    <div className="absolute bottom-3 right-3 rounded-full bg-[#101612]/80 px-3 py-1 text-xs font-black text-white">
+                      +{ocrPreviewItems.length - 4}개 더
+                    </div>
+                  )}
+                </div>
               ) : ocrFileLabel ? (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#fbfcfa] px-4 text-center">
                   <span className="rounded-full border border-[#cfd7cc] bg-white px-3 py-1 text-[11px] font-black text-[#214832]">
@@ -384,7 +526,7 @@ export default function CreateOcrPage() {
               accept="image/*"
               capture="environment"
               onChange={(e) => {
-                handlePickedFile(e.target.files?.[0]);
+                handlePickedFiles(e.target.files);
                 e.currentTarget.value = "";
               }}
             />
@@ -393,8 +535,9 @@ export default function CreateOcrPage() {
               className="hidden"
               type="file"
               accept="image/*,application/pdf,.pdf"
+              multiple
               onChange={(e) => {
-                handlePickedFile(e.target.files?.[0]);
+                handlePickedFiles(e.target.files);
                 e.currentTarget.value = "";
               }}
             />
@@ -411,11 +554,11 @@ export default function CreateOcrPage() {
                 onClick={() => fileInputRef.current?.click()}
                 className="h-11 border border-[#214832] bg-[#eef6e9] text-xs font-black text-[#214832] hover:bg-[#dff3e2] cursor-pointer"
               >
-                파일에서 선택해서 AI 스캔
+                파일 여러 장 선택해서 AI 스캔
               </button>
             </div>
             <p className="text-[11px] font-bold leading-5 text-[#667067]">
-              해설지는 풀이 과정 중 최종 정답만 추출합니다. iPad 카메라가 검게 보이면 파일 선택을 사용해 주세요.
+              여러 장을 선택하면 선택한 순서대로 인식해 하나의 정답지로 합칩니다. iPad 카메라가 검게 보이면 파일 선택을 사용해 주세요.
             </p>
           </div>
 
