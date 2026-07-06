@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { auth, signOut } from "@/lib/firebase";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { Eye, EyeOff, Loader2, Pencil, QrCode, Share2, Trash2, Unlink, X } from "lucide-react";
+import { Loader2, Pencil, QrCode, Share2, Trash2, Unlink, X } from "lucide-react";
 import BidapSkeleton from "@/components/BidapSkeleton";
 import {
   deleteOfflineSheet,
@@ -353,6 +353,14 @@ export default function DashboardPage() {
     [sheetGroups],
   );
   const sharedItemHideCount = sharedSheetsToHide.length + sharedGroupsToHide.length;
+  const sharedHiddenItemCount = useMemo(
+    () =>
+      mySheets.filter((sheet) => sheet.isShared && !sheet.importedFromShare && sheet.sharedHidden).length +
+      sheetGroups.filter((group) => group.isShared && !group.importedFromShare && group.sharedHidden).length,
+    [mySheets, sheetGroups],
+  );
+  const sharedHideTargetCount = sharedItemHideCount + sharedHiddenItemCount;
+  const allSharedItemsHidden = sharedHideTargetCount > 0 && sharedItemHideCount === 0;
 
   const loadUserSheets = useCallback(async (uid: string, useCache = true) => {
     let hydratedFromCache = false;
@@ -671,8 +679,7 @@ export default function DashboardPage() {
     setShareDialog({ title: sheet.title, url: `${window.location.origin}/shared/${sheet.shareToken}` });
   };
 
-  const handleToggleSheetHidden = async (sheet: ScanResult, event: React.MouseEvent) => {
-    event.stopPropagation();
+  const handleToggleSheetHidden = async (sheet: ScanResult) => {
     if (!user || !sheet.id || hidingSheetId) return;
     if (!sheet.isShared || sheet.importedFromShare) return;
 
@@ -700,8 +707,7 @@ export default function DashboardPage() {
     }
   };
 
-  const handleToggleGroupHidden = async (group: AnswerSheetGroup, event: React.MouseEvent) => {
-    event.stopPropagation();
+  const handleToggleGroupHidden = async (group: AnswerSheetGroup) => {
     if (!user || hidingGroupId) return;
     if (!group.isShared || group.importedFromShare) return;
 
@@ -928,22 +934,26 @@ export default function DashboardPage() {
 
           <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-[#e6ebe4] pt-3">
             {sheet.isShared && !sheet.importedFromShare && (
-              <button
-                type="button"
-                onClick={(event) => void handleToggleSheetHidden(sheet, event)}
-                disabled={hidingSheetId === sheet.id}
-                aria-label={sheet.sharedHidden ? `${sheet.title} 다시 표시` : `${sheet.title} 숨기기`}
+              <label
+                onClick={(event) => event.stopPropagation()}
                 title={sheet.sharedHidden ? "다시 표시" : "숨기기"}
-                className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#cfd7cc] bg-white text-[#566158] hover:bg-[#f1f4ef] cursor-pointer disabled:cursor-wait disabled:opacity-50"
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 border px-2 text-[11px] font-black transition ${
+                  sheet.sharedHidden
+                    ? "border-[#214832] bg-[#eef6e9] text-[#214832]"
+                    : "border-[#cfd7cc] bg-white text-[#566158] hover:bg-[#f1f4ef]"
+                } ${hidingSheetId === sheet.id ? "cursor-wait opacity-60" : "cursor-pointer"}`}
               >
-                {hidingSheetId === sheet.id ? (
-                  <Loader2 size={16} className="animate-spin" />
-                ) : sheet.sharedHidden ? (
-                  <Eye size={16} />
-                ) : (
-                  <EyeOff size={16} />
-                )}
-              </button>
+                <input
+                  type="checkbox"
+                  checked={Boolean(sheet.sharedHidden)}
+                  onChange={() => void handleToggleSheetHidden(sheet)}
+                  disabled={hidingSheetId === sheet.id}
+                  aria-label={sheet.sharedHidden ? `${sheet.title} 숨김 해제` : `${sheet.title} 숨김`}
+                  className="h-4 w-4 accent-[#214832]"
+                />
+                {hidingSheetId === sheet.id && <Loader2 size={13} className="animate-spin" />}
+                <span>{sheet.sharedHidden ? "숨김" : "숨기기"}</span>
+              </label>
             )}
             {sheet.isShared && !sheet.importedFromShare && (
               <button
@@ -1151,22 +1161,26 @@ export default function DashboardPage() {
             {group.isShared ? (
               <>
                 {!group.importedFromShare && (
-                  <button
-                    type="button"
-                    onClick={(event) => void handleToggleGroupHidden(group, event)}
-                    disabled={hidingGroupId === group.id}
-                    aria-label={group.sharedHidden ? `${group.name} 다시 표시` : `${group.name} 숨기기`}
+                  <label
+                    onClick={(event) => event.stopPropagation()}
                     title={group.sharedHidden ? "다시 표시" : "숨기기"}
-                    className="flex h-10 w-10 items-center justify-center border border-[#cfd7cc] bg-white text-[#566158] hover:bg-[#f1f4ef] cursor-pointer disabled:cursor-wait disabled:opacity-50 md:h-8 md:w-8"
+                    className={`inline-flex h-10 items-center gap-1.5 border px-2 text-[11px] font-black transition md:h-8 ${
+                      group.sharedHidden
+                        ? "border-[#214832] bg-[#eef6e9] text-[#214832]"
+                        : "border-[#cfd7cc] bg-white text-[#566158] hover:bg-[#f1f4ef]"
+                    } ${hidingGroupId === group.id ? "cursor-wait opacity-60" : "cursor-pointer"}`}
                   >
-                    {hidingGroupId === group.id ? (
-                      <Loader2 size={16} className="animate-spin" />
-                    ) : group.sharedHidden ? (
-                      <Eye size={16} />
-                    ) : (
-                      <EyeOff size={16} />
-                    )}
-                  </button>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(group.sharedHidden)}
+                      onChange={() => void handleToggleGroupHidden(group)}
+                      disabled={hidingGroupId === group.id}
+                      aria-label={group.sharedHidden ? `${group.name} 숨김 해제` : `${group.name} 숨김`}
+                      className="h-4 w-4 accent-[#214832]"
+                    />
+                    {hidingGroupId === group.id && <Loader2 size={13} className="animate-spin" />}
+                    <span>{group.sharedHidden ? "숨김" : "숨기기"}</span>
+                  </label>
                 )}
                 <button
                   type="button"
@@ -1574,18 +1588,40 @@ export default function DashboardPage() {
                 <p className="text-[11px] font-bold text-[#667067]">
                   공유한 정답지는 숨기면 기본 목록에서 빠지고, 숨긴 공유 필터에서 다시 표시할 수 있습니다.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => void handleHideSharedItems()}
-                  disabled={hidingSharedBulk || sharedItemHideCount === 0}
-                  className="h-10 shrink-0 border border-[#214832] bg-[#eef6e9] px-3 text-xs font-black text-[#214832] hover:bg-[#dff3e2] disabled:cursor-not-allowed disabled:border-[#cfd7cc] disabled:bg-[#f8fafc] disabled:text-[#8a948c]"
+                <label
+                  className={`inline-flex h-10 shrink-0 items-center gap-2 border px-3 text-xs font-black transition ${
+                    allSharedItemsHidden
+                      ? "border-[#214832] bg-[#eef6e9] text-[#214832]"
+                      : "border-[#214832] bg-white text-[#214832] hover:bg-[#eef6e9]"
+                  } ${
+                    hidingSharedBulk || sharedItemHideCount === 0
+                      ? "cursor-not-allowed opacity-60"
+                      : "cursor-pointer"
+                  }`}
                 >
-                  {hidingSharedBulk
-                    ? "숨기는 중"
-                    : sharedItemHideCount > 0
-                      ? `공유한 정답지 숨기기 (${sharedItemHideCount})`
-                      : "숨길 공유 정답지 없음"}
-                </button>
+                  <input
+                    type="checkbox"
+                    checked={allSharedItemsHidden}
+                    onChange={(event) => {
+                      if (event.target.checked) {
+                        void handleHideSharedItems();
+                      }
+                    }}
+                    disabled={hidingSharedBulk || sharedItemHideCount === 0}
+                    aria-label="공유한 정답지 숨기기"
+                    className="h-4 w-4 accent-[#214832]"
+                  />
+                  {hidingSharedBulk && <Loader2 size={13} className="animate-spin" />}
+                  <span>
+                    {hidingSharedBulk
+                      ? "숨기는 중"
+                      : allSharedItemsHidden
+                        ? "공유 답지 숨김 완료"
+                        : sharedItemHideCount > 0
+                          ? `공유 답지 숨기기 (${sharedItemHideCount})`
+                          : "숨길 공유 답지 없음"}
+                  </span>
+                </label>
               </div>
             </div>
 
