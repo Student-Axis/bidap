@@ -660,7 +660,7 @@ export default function OmrLayout({
                             isGraded
                               ? isCorrect
                                 ? "bg-emerald-50"
-                                : "bg-rose-50"
+                                : "bg-amber-50"
                               : showUnitBlock
                                 ? "border-l-4 border-l-[#79aa77] bg-[#fbfdf9] hover:bg-[#f4faef]"
                                 : "bg-white hover:bg-slate-50"
@@ -741,7 +741,7 @@ export default function OmrLayout({
                             isCorrect ? (
                               <span className="text-emerald-700 font-bold">O</span>
                             ) : (
-                              <span className="text-rose-600 font-bold">X</span>
+                              <span className="text-amber-600 font-bold">△</span>
                             )
                           ) : (
                             <span className="text-gray-300">-</span>
@@ -913,7 +913,7 @@ export default function OmrLayout({
                 {String(resultAnswers[answersList[activeIndex].number] ?? resultAnswers[String(answersList[activeIndex].number)] ?? "").trim() === answersList[activeIndex].answer.trim() ? (
                   <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-300 text-xs">O 정답</span>
                 ) : (
-                  <span className="text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-300 text-xs">X 오답</span>
+                  <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-300 text-xs">△ 오답</span>
                 )}
               </div>
             )}
@@ -1027,7 +1027,7 @@ export default function OmrLayout({
                     isGraded && mode === "grading"
                       ? isCorrect
                         ? "bg-emerald-600 border-transparent text-white"
-                        : "bg-rose-500 border-transparent text-white"
+                        : "bg-amber-500 border-transparent text-white"
                       : isFilled
                       ? "bg-slate-700 border-transparent text-white"
                       : "border-gray-300 text-gray-600 bg-slate-50"
