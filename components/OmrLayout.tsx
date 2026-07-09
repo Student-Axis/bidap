@@ -51,6 +51,10 @@ type OmrLayoutProps = {
   mobileActiveIndex?: number;
   onMobileActiveIndexChange?: (index: number) => void;
   focusActiveQuestionSignal?: number;
+  getAutoAdvanceIndex?: (
+    currentIndex: number,
+    nextAnswers: Record<string | number, string>,
+  ) => number | null | undefined;
   unitMode?: boolean;
   setUnitMode?: (val: boolean) => void;
   unitRowCount?: number;
@@ -89,6 +93,7 @@ export default function OmrLayout({
   mobileActiveIndex,
   onMobileActiveIndexChange,
   focusActiveQuestionSignal,
+  getAutoAdvanceIndex,
   unitMode = false,
   setUnitMode,
   unitRowCount,
@@ -281,18 +286,50 @@ export default function OmrLayout({
     [answersList, shouldShowUnitNumbers],
   );
 
-  // 모바일 마킹 시 다음 문항 자동 이동 처리 헬퍼 (Auto-Advance)
-  const handleMobileSelection = (itemNum: number, value: string) => {
-    onChangeAnswer(itemNum, value);
-    // 선택을 기입했고, 다음 문항이 존재할 시 아주 부드럽게 자동 스크롤 전진
-    if (value !== "") {
-      setTimeout(() => {
+  const scheduleAnswerAutoAdvance = useCallback(
+    (currentIndex: number, itemNum: number, value: string, delayMs: number) => {
+      if (value === "") {
+        return;
+      }
+
+      const nextAnswers = { ...userAnswers, [itemNum]: value };
+      window.setTimeout(() => {
+        const preferredIndex = getAutoAdvanceIndex?.(currentIndex, nextAnswers);
+        if (preferredIndex === null) {
+          return;
+        }
+        if (typeof preferredIndex === "number") {
+          moveMobileActiveIndex(preferredIndex);
+          return;
+        }
         moveMobileActiveIndex((prev) => {
           if (prev < answersList.length - 1) return prev + 1;
           return prev;
         });
-      }, 180);
-    }
+      }, delayMs);
+    },
+    [answersList.length, getAutoAdvanceIndex, moveMobileActiveIndex, userAnswers],
+  );
+
+  const moveToNextAutoAdvanceTarget = useCallback(
+    (currentIndex: number) => {
+      const preferredIndex = getAutoAdvanceIndex?.(currentIndex, userAnswers);
+      if (preferredIndex === null) {
+        return;
+      }
+      if (typeof preferredIndex === "number") {
+        moveMobileActiveIndex(preferredIndex);
+        return;
+      }
+      moveMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1));
+    },
+    [answersList.length, getAutoAdvanceIndex, moveMobileActiveIndex, userAnswers],
+  );
+
+  // 마킹 시 다음 문항 자동 이동 처리 헬퍼 (Auto-Advance)
+  const handleMobileSelection = (itemNum: number, value: string) => {
+    onChangeAnswer(itemNum, value);
+    scheduleAnswerAutoAdvance(activeIndex, itemNum, value, 180);
   };
 
   useEffect(() => {
@@ -342,7 +379,7 @@ export default function OmrLayout({
 
       if (item.kind === "short" && event.key === "Enter") {
         event.preventDefault();
-        moveMobileActiveIndex((prev) => Math.min(answersList.length - 1, prev + 1));
+        moveToNextAutoAdvanceTarget(activeIndex);
         return;
       }
 
@@ -366,12 +403,7 @@ export default function OmrLayout({
           return;
         }
         onChangeAnswer(item.number, event.key);
-        setTimeout(() => {
-          moveMobileActiveIndex((prev) => {
-            if (prev < answersList.length - 1) return prev + 1;
-            return prev;
-          });
-        }, 120);
+        scheduleAnswerAutoAdvance(activeIndex, item.number, event.key, 120);
       }
 
       if (item.kind === "short" && /^[0-9]$/.test(event.key)) {
@@ -383,7 +415,7 @@ export default function OmrLayout({
 
     window.addEventListener("keydown", handleKeyboardMarking);
     return () => window.removeEventListener("keydown", handleKeyboardMarking);
-  }, [activeIndex, answersList, getDisabledChoiceSet, inputsLocked, isQuestionLocked, mode, moveMobileActiveIndex, onChangeAnswer, onChangeKind, userAnswers]);
+  }, [activeIndex, answersList, getDisabledChoiceSet, inputsLocked, isQuestionLocked, mode, moveMobileActiveIndex, moveToNextAutoAdvanceTarget, onChangeAnswer, onChangeKind, scheduleAnswerAutoAdvance, userAnswers]);
 
   // 진행 통계 계산
   const answeredCount = useMemo(() => {
@@ -697,8 +729,10 @@ export default function OmrLayout({
                                     disabled={questionLocked || choiceDisabled}
                                     title={choiceDisabled ? "내가 선택했던 오답" : undefined}
                                     onClick={() => {
+                                      const nextValue = isSelected ? "" : valStr;
                                       moveMobileActiveIndex(itemGlobalIndex);
-                                      onChangeAnswer(item.number, isSelected ? "" : valStr);
+                                      onChangeAnswer(item.number, nextValue);
+                                      scheduleAnswerAutoAdvance(itemGlobalIndex, item.number, nextValue, 150);
                                     }}
                                     className={`w-5.5 h-5.5 rounded-full border flex items-center justify-center text-[9px] font-black transition cursor-pointer ${
                                       choiceDisabled

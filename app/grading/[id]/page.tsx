@@ -778,6 +778,7 @@ export default function GradingPage() {
     currentIndex: number,
     answers: Record<string | number, string>,
     submitted: Record<string | number, boolean>,
+    options: { wrap?: boolean } = {},
   ) => {
     for (let index = currentIndex + 1; index < answersList.length; index += 1) {
       if (!isWorkbookItemSolved(answersList[index], answers, submitted)) {
@@ -785,7 +786,75 @@ export default function GradingPage() {
       }
     }
 
+    if (options.wrap) {
+      const stopIndex = Math.min(Math.max(currentIndex, 0), answersList.length - 1);
+      for (let index = 0; index <= stopIndex; index += 1) {
+        if (!isWorkbookItemSolved(answersList[index], answers, submitted)) {
+          return index;
+        }
+      }
+    }
+
     return -1;
+  };
+
+  const findNextOmrUnansweredIndex = (
+    currentIndex: number,
+    answers: Record<string | number, string>,
+  ) => {
+    if (answersList.length === 0) return -1;
+
+    for (let offset = 1; offset <= answersList.length; offset += 1) {
+      const index = (currentIndex + offset) % answersList.length;
+      const item = answersList[index];
+      const value = String(answers[item.number] ?? answers[String(item.number)] ?? "").trim();
+      if (value === "") {
+        return index;
+      }
+    }
+
+    return -1;
+  };
+
+  const isOmrAnswerWrong = (
+    item: ExtractedAnswer,
+    answers: Record<string | number, string>,
+  ) => {
+    const value = String(answers[item.number] ?? answers[String(item.number)] ?? "").trim();
+    return value !== item.answer.trim();
+  };
+
+  const findNextOmrWrongIndex = (
+    currentIndex: number,
+    answers: Record<string | number, string>,
+  ) => {
+    if (answersList.length === 0) return -1;
+
+    const safeCurrentIndex = Math.min(Math.max(currentIndex, 0), answersList.length - 1);
+    if (isOmrAnswerWrong(answersList[safeCurrentIndex], answers)) {
+      return safeCurrentIndex;
+    }
+
+    for (let offset = 1; offset < answersList.length; offset += 1) {
+      const index = (safeCurrentIndex + offset) % answersList.length;
+      if (isOmrAnswerWrong(answersList[index], answers)) {
+        return index;
+      }
+    }
+
+    return -1;
+  };
+
+  const getOmrAutoAdvanceIndex = (
+    currentIndex: number,
+    nextAnswers: Record<string | number, string>,
+  ) => {
+    if (isGraded) {
+      return null;
+    }
+
+    const nextUnansweredIndex = findNextOmrUnansweredIndex(currentIndex, nextAnswers);
+    return nextUnansweredIndex >= 0 ? nextUnansweredIndex : null;
   };
 
   const omrCorrectNumberSet = useMemo(
@@ -908,14 +977,18 @@ export default function GradingPage() {
 
   const gradeOmrAnswers = (answers: Record<string | number, string>) => {
     clearAutoGradeTimer();
+    const wasAlreadyGraded = isGraded;
     const nextSnapshot = buildOmrRetrySnapshot(answersList, answers);
     const firstWrongIndex = findFirstWrongAnswerIndex(answersList, answers);
+    const nextWrongIndex = wasAlreadyGraded
+      ? findNextOmrWrongIndex(omrMobileIndex, answers)
+      : firstWrongIndex;
     setOmrRetrySnapshot((previous) => mergeOmrRetrySnapshot(previous, nextSnapshot));
     setIsGraded(true);
     setGradedAnswers(answers);
     recordWrongAttemptsForAnswers(answers);
-    if (firstWrongIndex >= 0) {
-      moveToOmrMobileIndex(firstWrongIndex);
+    if (nextWrongIndex >= 0) {
+      moveToOmrMobileIndex(nextWrongIndex);
       setOmrFocusSignal((signal) => signal + 1);
     }
     void syncProgress(answers, true);
@@ -961,21 +1034,29 @@ export default function GradingPage() {
     });
   };
 
-  const scheduleWorkbookCorrectAdvance = (
+  const scheduleWorkbookAdvance = (
     currentIndex: number,
     nextAnswers: Record<string | number, string>,
     nextSubmitted: Record<string | number, boolean>,
+    delayMs = WORKBOOK_CORRECT_ADVANCE_DELAY_MS,
+    options: { fallbackNext?: boolean } = {},
   ) => {
     clearWorkbookAutoAdvanceTimer();
-    if (studyMode !== "workbook" || currentIndex < 0 || currentIndex >= answersList.length - 1) {
+    if (studyMode !== "workbook" || currentIndex < 0 || answersList.length <= 1) {
       return;
     }
 
     workbookAutoAdvanceTimerRef.current = window.setTimeout(() => {
-      const nextUnsolved = findNextWorkbookUnsolvedIndex(currentIndex, nextAnswers, nextSubmitted);
+      const nextUnsolved = findNextWorkbookUnsolvedIndex(currentIndex, nextAnswers, nextSubmitted, { wrap: true });
       workbookAutoAdvanceTimerRef.current = null;
-      moveToWorkbookIndex(nextUnsolved >= 0 ? nextUnsolved : currentIndex + 1);
-    }, WORKBOOK_CORRECT_ADVANCE_DELAY_MS);
+      if (nextUnsolved >= 0 && nextUnsolved !== currentIndex) {
+        moveToWorkbookIndex(nextUnsolved);
+        return;
+      }
+      if (options.fallbackNext && currentIndex < answersList.length - 1) {
+        moveToWorkbookIndex(currentIndex + 1);
+      }
+    }, delayMs);
   };
 
   const moveToOmrMobileIndex = (nextIndex: number) => {
@@ -995,11 +1076,16 @@ export default function GradingPage() {
       return;
     }
 
+    const currentAnswerIndex = answersList.findIndex((item) => item.number === num);
+    const currentAnswerItem = currentAnswerIndex >= 0 ? answersList[currentAnswerIndex] : null;
     const next = { ...userAnswers, [num]: val };
     setUserAnswers(next);
     if (studyMode === "workbook") {
       const nextSubmitted = { ...workbookSubmitted, [num]: false };
       setWorkbookSubmitted(nextSubmitted);
+      if (currentAnswerItem?.kind === "choice" && val.trim() !== "") {
+        scheduleWorkbookAdvance(currentAnswerIndex, next, nextSubmitted, 180);
+      }
     }
     const nextGradedState = studyMode === "workbook" ? workbookStats.complete : false;
     void syncProgress(next, nextGradedState);
@@ -1096,8 +1182,10 @@ export default function GradingPage() {
         });
     }
 
-    if (isCorrectNow && currentWorkbookWrongAttempts.length > 0 && workbookIndex < answersList.length - 1) {
-      scheduleWorkbookCorrectAdvance(workbookIndex, nextAnswers, nextSubmitted);
+    if (isCorrectNow) {
+      scheduleWorkbookAdvance(workbookIndex, nextAnswers, nextSubmitted, WORKBOOK_CORRECT_ADVANCE_DELAY_MS, {
+        fallbackNext: true,
+      });
     }
   };
 
@@ -1209,9 +1297,12 @@ export default function GradingPage() {
       setGradingAllWorkbook(false);
     }
 
-    const nextIndex = wrongTargets.length > 0
-      ? -1
-      : findNextWorkbookUnsolvedIndex(workbookIndex - 1, nextAnswers, nextSubmitted);
+    const firstWrongIndex = wrongTargets.length > 0
+      ? answersList.findIndex((item) => item.number === wrongTargets[0].item.number)
+      : -1;
+    const nextIndex = firstWrongIndex >= 0
+      ? firstWrongIndex
+      : findNextWorkbookUnsolvedIndex(workbookIndex, nextAnswers, nextSubmitted, { wrap: true });
     if (nextIndex >= 0) {
       moveToWorkbookIndex(nextIndex);
     }
@@ -1696,8 +1787,8 @@ export default function GradingPage() {
                           : "border-emerald-300 bg-emerald-50 text-emerald-700"
                       }`}>
                         {currentWorkbookWrongAttempts.length > 0
-                          ? "O 다시 풀어 맞췄습니다. 1초 뒤 다음 문제로 이동합니다."
-                          : "O 정답입니다. 바로 넘어가지 않습니다."}
+                          ? "O 다시 풀어 맞췄습니다. 1초 뒤 다음 미완료 문제로 이동합니다."
+                          : "O 정답입니다. 1초 뒤 다음 미완료 문제로 이동합니다."}
                       </div>
                     ) : (
                       <div className="border border-rose-300 bg-rose-50 px-4 py-3 text-base font-black text-rose-600 sm:text-sm">
@@ -1905,6 +1996,7 @@ export default function GradingPage() {
             mobileActiveIndex={omrMobileIndex}
             onMobileActiveIndexChange={moveToOmrMobileIndex}
             focusActiveQuestionSignal={omrFocusSignal}
+            getAutoAdvanceIndex={getOmrAutoAdvanceIndex}
           />
         </div>
       )}
