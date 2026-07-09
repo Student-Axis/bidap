@@ -50,6 +50,14 @@ const BLACK_OMR_THEME = {
   cellBorder: "border-[#cbd5e1]",
 };
 
+const MOCK_SUBJECTS: Array<{ value: MockSubject; label: string; count: number }> = [
+  { value: "korean", label: "국어", count: 45 },
+  { value: "math", label: "수학", count: 30 },
+  { value: "english", label: "영어", count: 45 },
+  { value: "history", label: "한국사", count: 20 },
+  { value: "inquiry", label: "탐구", count: 20 },
+];
+
 const EXAM_POINT_MODE_LABELS: Record<ExamPointMode, string> = {
   one: "전체 1점",
   two: "전체 2점",
@@ -64,6 +72,43 @@ function getPointByMode(mode: Exclude<ExamPointMode, "hundred" | "custom">) {
     two: 2,
     three: 3,
   }[mode];
+}
+
+function getPurposeLabel(purpose: SheetPurpose) {
+  if (purpose === "mock") return "모의고사";
+  if (purpose === "exam") return "시험지";
+  return "문제집";
+}
+
+function getRouteMode(purpose: SheetPurpose) {
+  return purpose;
+}
+
+function getMockSubjectLabel(subject: MockSubject) {
+  return MOCK_SUBJECTS.find((item) => item.value === subject)?.label ?? "수학";
+}
+
+function isMockSubjectLabel(label: string) {
+  return MOCK_SUBJECTS.some((item) => item.label === label.trim());
+}
+
+function inferMockSubject(pageLabel: string | undefined, fallback: MockSubject | undefined): MockSubject {
+  if (fallback && MOCK_SUBJECTS.some((item) => item.value === fallback)) return fallback;
+  const label = String(pageLabel ?? "").trim();
+  return MOCK_SUBJECTS.find((item) => item.label === label)?.value ?? "math";
+}
+
+function isGeneratedEditWarning(warning: string) {
+  const text = String(warning ?? "").trim();
+  return (
+    text.startsWith("용도:") ||
+    text.startsWith("모의고사 과목:") ||
+    text.startsWith("시험지 기본 배점:") ||
+    text.startsWith("교시:") ||
+    text.startsWith("단원 구성:") ||
+    text.includes("수학 모의고사") ||
+    text.includes("사용자가 정답지를 수정하여 기존 채점 기록을 초기화했습니다.")
+  );
 }
 
 function buildUniformScorePoints(answers: ExtractedAnswer[], point: number) {
@@ -248,6 +293,8 @@ export default function EditAnswerSheetPage() {
   const [title, setTitle] = useState("");
   const [subject, setSubject] = useState("");
   const [period, setPeriod] = useState("1");
+  const [purpose, setPurpose] = useState<SheetPurpose>("workbook");
+  const [mockSubject, setMockSubject] = useState<MockSubject>("math");
   const [questionCount, setQuestionCount] = useState(1);
   const [startNumber, setStartNumber] = useState(1);
   const [answers, setAnswers] = useState<ExtractedAnswer[]>([]);
@@ -273,6 +320,9 @@ export default function EditAnswerSheetPage() {
         setSheet(target);
         setTitle(target.title);
         setSubject(target.pageLabel);
+        const loadedPurpose = target.purpose ?? "workbook";
+        setPurpose(loadedPurpose);
+        setMockSubject(inferMockSubject(target.pageLabel, target.mockSubject));
         setAnswers(sortedAnswers);
         setQuestionCount(sortedAnswers.length || 1);
         setStartNumber(sortedAnswers[0]?.number ?? 1);
@@ -280,12 +330,14 @@ export default function EditAnswerSheetPage() {
         setUnitMode(sortedAnswers.some((item) => Boolean(item.unitName)));
         setUnitConfigs(normalizeUnitConfigs(loadedUnitConfigs, sortedAnswers.length || 1));
         const initialScorePoints =
-          target.purpose === "exam"
+          loadedPurpose === "exam"
             ? syncExamScorePoints(sortedAnswers, "custom", target.defaultScorePoints ?? {})
             : {};
         setExamScorePoints(initialScorePoints);
-        if (target.purpose === "exam") {
+        if (loadedPurpose === "exam") {
           setExamPointMode(inferExamPointMode(sortedAnswers, initialScorePoints));
+        } else {
+          setExamPointMode("hundred");
         }
       } catch (error) {
         console.error(error);
@@ -329,7 +381,7 @@ export default function EditAnswerSheetPage() {
     setQuestionCount(nextCount);
     setUnitConfigs(nextUnitConfigs);
     setAnswers(nextAnswers);
-    if ((sheet?.purpose ?? "workbook") === "exam") {
+    if (purpose === "exam") {
       setExamScorePoints((points) => syncExamScorePoints(nextAnswers, examPointMode, points));
     }
   };
@@ -339,9 +391,28 @@ export default function EditAnswerSheetPage() {
     const nextAnswers = applyUnitMetadata(buildEditedAnswers(questionCount, answers, safeStart), unitMode, unitConfigs);
     setStartNumber(safeStart);
     setAnswers(nextAnswers);
-    if ((sheet?.purpose ?? "workbook") === "exam") {
+    if (purpose === "exam") {
       setExamScorePoints((points) => syncExamScorePoints(nextAnswers, examPointMode, points));
     }
+  };
+
+  const handlePurposeChange = (nextPurpose: SheetPurpose) => {
+    setPurpose(nextPurpose);
+    if (nextPurpose === "mock") {
+      setMockSubject((current) => current || "math");
+      setSubject((current) => (current.trim() === "" || isMockSubjectLabel(current) ? getMockSubjectLabel(mockSubject) : current));
+      return;
+    }
+
+    if (nextPurpose === "exam" && purpose !== "exam") {
+      setExamPointMode("hundred");
+      setExamScorePoints(syncExamScorePoints(answers, "hundred"));
+    }
+  };
+
+  const handleMockSubjectChange = (nextSubject: MockSubject) => {
+    setMockSubject(nextSubject);
+    setSubject((current) => (current.trim() === "" || isMockSubjectLabel(current) ? getMockSubjectLabel(nextSubject) : current));
   };
 
   const applyExamPointMode = (mode: ExamPointMode) => {
@@ -374,7 +445,7 @@ export default function EditAnswerSheetPage() {
     setUnitConfigs(nextUnitConfigs);
     setQuestionCount(nextCount);
     setAnswers(nextAnswers);
-    if ((sheet?.purpose ?? "workbook") === "exam") {
+    if (purpose === "exam") {
       setExamScorePoints((points) => syncExamScorePoints(nextAnswers, examPointMode, points));
     }
   };
@@ -417,22 +488,34 @@ export default function EditAnswerSheetPage() {
 
     setSaving(true);
     try {
+      const nextWarnings = [
+        ...(sheet.warnings ?? []).filter((warning) => !isGeneratedEditWarning(warning)),
+        `용도: ${getPurposeLabel(purpose)}`,
+        purpose === "mock"
+          ? `모의고사 과목: ${getMockSubjectLabel(mockSubject)}`
+          : `교시: ${period}교시 · 편집 화면에서 ${getPurposeLabel(purpose)}로 저장했습니다.`,
+        purpose === "exam"
+          ? `시험지 기본 배점: ${EXAM_POINT_MODE_LABELS[examPointMode]} · 총점 ${examPerfectScore}점`
+          : "",
+        unitMode
+          ? `단원 구성: ${unitConfigs.map((unit) => `${unit.name || "단원"} ${unit.count}문항`).join(" · ")}`
+          : "",
+        "사용자가 정답지를 수정하여 기존 채점 기록을 초기화했습니다.",
+      ].filter((warning): warning is string => Boolean(warning));
+
       await updateAnswerSheet(sheet.id, {
         title: title.trim(),
         pageLabel: subject.trim(),
         columns: Math.ceil(answers.length / 20),
         answers,
-        warnings: [
-          ...(sheet.warnings ?? []),
-          "사용자가 정답지를 수정하여 기존 채점 기록을 초기화했습니다.",
-        ],
+        warnings: nextWarnings,
         ocrText: sheet.ocrText,
-        purpose: sheet.purpose ?? "workbook",
-        mockSubject: sheet.mockSubject,
-        defaultScorePoints: (sheet.purpose ?? "workbook") === "exam" ? normalizeScorePoints(answers, examScorePoints) : sheet.defaultScorePoints,
+        purpose,
+        mockSubject: purpose === "mock" ? mockSubject : undefined,
+        defaultScorePoints: purpose === "exam" ? normalizeScorePoints(answers, examScorePoints) : null,
         userId: user.uid,
       });
-      router.push(`/grading/${sheet.id}?mode=mock`);
+      router.push(`/grading/${sheet.id}?mode=${getRouteMode(purpose)}`);
     } catch (error) {
       console.error(error);
       alert(error instanceof Error ? error.message : "정답지 수정 중 오류가 발생했습니다.");
@@ -491,7 +574,59 @@ export default function EditAnswerSheetPage() {
         </div>
       </div>
 
-      {(sheet?.purpose ?? "workbook") === "exam" && (
+      <section className="mb-4 grid w-full max-w-7xl gap-3 border border-[#cfd7cc] bg-white p-3 shadow-xs sm:grid-cols-[1fr_1fr] lg:p-4">
+        <div>
+          <p className="text-xs font-black text-[#566158]">정답지 유형</p>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {[
+              ["workbook", "문제집"],
+              ["mock", "모의고사"],
+              ["exam", "시험지"],
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => handlePurposeChange(value as SheetPurpose)}
+                className={`h-12 border text-xs font-black transition sm:h-10 ${
+                  purpose === value
+                    ? "border-[#214832] bg-[#214832] text-white"
+                    : "border-[#cfd7cc] bg-[#f8fafc] text-[#566158] hover:bg-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {purpose === "mock" ? (
+          <div>
+            <p className="text-xs font-black text-[#566158]">모의고사 과목</p>
+            <select
+              value={mockSubject}
+              onChange={(event) => handleMockSubjectChange(event.target.value as MockSubject)}
+              className="mt-2 h-12 w-full border border-[#cfd7cc] bg-[#f8fafc] px-3 text-sm font-black text-[#1e293b] focus:outline-hidden sm:h-10 sm:text-xs"
+            >
+              {MOCK_SUBJECTS.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : purpose === "exam" ? (
+          <div className="flex items-center justify-between gap-3 border border-dashed border-[#cfd7cc] bg-[#fbfcfa] px-3 py-3 text-xs font-semibold text-[#667067] sm:py-0">
+            <span>시험지는 아래에서 문항별 배점을 같이 수정할 수 있습니다.</span>
+            <strong className="shrink-0 text-[#214832]">총점 {examPerfectScore}점</strong>
+          </div>
+        ) : (
+          <div className="flex items-center border border-dashed border-[#cfd7cc] bg-[#fbfcfa] px-3 py-3 text-xs font-semibold text-[#667067] sm:py-0">
+            문제집은 단원별 구성과 한 문제씩 바로 채점하는 흐름에 적합합니다.
+          </div>
+        )}
+      </section>
+
+      {purpose === "exam" && (
         <section className="mb-4 grid w-full max-w-7xl gap-3 border border-[#cfd7cc] bg-white p-3 shadow-xs sm:grid-cols-[260px_minmax(0,1fr)] lg:p-4">
           <div>
             <div className="flex items-center justify-between gap-3 sm:block">
