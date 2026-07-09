@@ -493,7 +493,9 @@ export default function EditAnswerSheetPage() {
         `용도: ${getPurposeLabel(purpose)}`,
         purpose === "mock"
           ? `모의고사 과목: ${getMockSubjectLabel(mockSubject)}`
-          : `교시: ${period}교시 · 편집 화면에서 ${getPurposeLabel(purpose)}로 저장했습니다.`,
+          : purpose === "exam"
+            ? `교시: ${period}교시 · 편집 화면에서 시험지로 저장했습니다.`
+            : "편집 화면에서 문제집으로 저장했습니다.",
         purpose === "exam"
           ? `시험지 기본 배점: ${EXAM_POINT_MODE_LABELS[examPointMode]} · 총점 ${examPerfectScore}점`
           : "",

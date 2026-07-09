@@ -926,10 +926,11 @@ export async function getUserSheets(userId: string) {
       s.answers,
       s.warnings,
       CASE
+        WHEN s.purpose IN ('workbook', 'exam', 'mock') THEN s.purpose
         WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
         WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
         WHEN s.warnings::text LIKE '%문제집%' THEN 'workbook'
-        ELSE COALESCE(s.purpose, 'workbook')
+        ELSE 'workbook'
       END as "purpose",
       s.mock_subject as "mockSubject",
       s.default_score_points as "defaultScorePoints",
@@ -1154,10 +1155,11 @@ export async function getAccessibleSheet(userId: string, sheetId: number) {
       s.warnings,
       s.ocr_text as "ocrText",
       CASE
+        WHEN s.purpose IN ('workbook', 'exam', 'mock') THEN s.purpose
         WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
         WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
         WHEN s.warnings::text LIKE '%문제집%' THEN 'workbook'
-        ELSE COALESCE(s.purpose, 'workbook')
+        ELSE 'workbook'
       END as "purpose",
       s.mock_subject as "mockSubject",
       s.default_score_points as "defaultScorePoints",
@@ -2170,10 +2172,11 @@ export async function getUserLearningInsights(userId: string) {
         id,
         answers,
         CASE
+          WHEN purpose IN ('workbook', 'exam', 'mock') THEN purpose
           WHEN warnings::text LIKE '%모의고사%' THEN 'mock'
           WHEN warnings::text LIKE '%시험지%' THEN 'exam'
           WHEN warnings::text LIKE '%문제집%' THEN 'workbook'
-          ELSE COALESCE(purpose, 'workbook')
+          ELSE 'workbook'
         END as purpose
       FROM answer_sheets
       WHERE user_id = ${userId}
@@ -2185,10 +2188,11 @@ export async function getUserLearningInsights(userId: string) {
         COALESCE(a.is_correct, false) as "isCorrect",
         a.created_at as "createdAt",
         CASE
+          WHEN s.purpose IN ('workbook', 'exam', 'mock') THEN s.purpose
           WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
           WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
           WHEN s.warnings::text LIKE '%문제집%' THEN 'workbook'
-          ELSE COALESCE(s.purpose, 'workbook')
+          ELSE 'workbook'
         END as purpose
       FROM answer_attempts a
       JOIN answer_sheets s ON s.id = a.sheet_id
@@ -2354,10 +2358,11 @@ export async function getUserSubjectLearningInsights(userId: string) {
         page_label as "pageLabel",
         answers,
         CASE
+          WHEN purpose IN ('workbook', 'exam', 'mock') THEN purpose
           WHEN warnings::text LIKE '%모의고사%' THEN 'mock'
           WHEN warnings::text LIKE '%시험지%' THEN 'exam'
           WHEN warnings::text LIKE '%문제집%' THEN 'workbook'
-          ELSE COALESCE(purpose, 'workbook')
+          ELSE 'workbook'
         END as purpose
       FROM answer_sheets
       WHERE user_id = ${userId}
@@ -2370,10 +2375,11 @@ export async function getUserSubjectLearningInsights(userId: string) {
         a.created_at as "createdAt",
         s.page_label as "pageLabel",
         CASE
+          WHEN s.purpose IN ('workbook', 'exam', 'mock') THEN s.purpose
           WHEN s.warnings::text LIKE '%모의고사%' THEN 'mock'
           WHEN s.warnings::text LIKE '%시험지%' THEN 'exam'
           WHEN s.warnings::text LIKE '%문제집%' THEN 'workbook'
-          ELSE COALESCE(s.purpose, 'workbook')
+          ELSE 'workbook'
         END as purpose
       FROM answer_attempts a
       JOIN answer_sheets s ON s.id = a.sheet_id
@@ -2522,10 +2528,11 @@ export async function getAnswerSheetLearningInsight(userId: string, sheetId: num
       page_label as "pageLabel",
       answers,
       CASE
+        WHEN purpose IN ('workbook', 'exam', 'mock') THEN purpose
         WHEN warnings::text LIKE '%모의고사%' THEN 'mock'
         WHEN warnings::text LIKE '%시험지%' THEN 'exam'
         WHEN warnings::text LIKE '%문제집%' THEN 'workbook'
-        ELSE COALESCE(purpose, 'workbook')
+        ELSE 'workbook'
       END as purpose
     FROM answer_sheets
     WHERE id = ${cleanSheetId}
