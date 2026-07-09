@@ -1,4 +1,4 @@
-const CACHE_NAME = "bidap-pwa-v0.0.4";
+const CACHE_NAME = "bidap-pwa-v0.0.5";
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/icon.svg",
