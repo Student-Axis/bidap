@@ -798,6 +798,18 @@ export default function GradingPage() {
     return -1;
   };
 
+  const hasOtherUncheckedWorkbookAnswer = (
+    currentQuestionNumber: number,
+    answers: Record<string | number, string>,
+    submitted: Record<string | number, boolean>,
+  ) => answersList.some((item) => {
+    if (item.number === currentQuestionNumber) return false;
+
+    const value = String(answers[item.number] ?? answers[String(item.number)] ?? "").trim();
+    const wasSubmitted = Boolean(submitted[item.number] ?? submitted[String(item.number)]);
+    return value !== "" && !wasSubmitted;
+  });
+
   const findNextOmrUnansweredIndex = (
     currentIndex: number,
     answers: Record<string | number, string>,
@@ -1083,7 +1095,8 @@ export default function GradingPage() {
     if (studyMode === "workbook") {
       const nextSubmitted = { ...workbookSubmitted, [num]: false };
       setWorkbookSubmitted(nextSubmitted);
-      if (currentAnswerItem?.kind === "choice" && val.trim() !== "") {
+      const shouldAutoAdvance = hasOtherUncheckedWorkbookAnswer(num, userAnswers, workbookSubmitted);
+      if (currentAnswerItem?.kind === "choice" && val.trim() !== "" && shouldAutoAdvance) {
         scheduleWorkbookAdvance(currentAnswerIndex, next, nextSubmitted, 180);
       }
     }
