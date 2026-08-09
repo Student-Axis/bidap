@@ -39,6 +39,12 @@ const MAIN_SHORTCUTS: Shortcut[] = [
 
 const EXTRA_SHORTCUTS: Shortcut[] = [
   {
+    title: "개인정보처리방침",
+    description: "개인정보 수집·이용 및 삭제 안내",
+    href: "/privacy",
+    mark: "P",
+  },
+  {
     title: "공유 답지 찾기",
     description: "링크, QR, 이름 검색",
     href: "/shared",

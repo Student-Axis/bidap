@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.netlify.bidap",
+      "sha256_cert_fingerprints": [
+        "94:37:40:9E:52:C4:23:87:9F:CC:B9:74:2C:A3:19:5E:5D:D0:C1:0C:B1:EA:D1:72:13:CB:3B:BA:A7:14:85:FF"
+      ]
+    }
+  }
+]

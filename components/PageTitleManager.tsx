@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 const APP_TITLE = "비답";
 
 function getRouteTitle(pathname: string) {
+  if (pathname === "/privacy") return "개인정보처리방침";
   if (pathname === "/") return "대시보드";
   if (pathname === "/menu") return "메뉴";
   if (pathname === "/login") return "로그인";

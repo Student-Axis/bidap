@@ -1,0 +1,51 @@
+{
+  "packageId": "app.netlify.bidap",
+  "host": "bidap.netlify.app",
+  "name": "비답 BIDAP",
+  "launcherName": "BIDAP",
+  "display": "standalone",
+  "themeColor": "#214832",
+  "themeColorDark": "#214832",
+  "navigationColor": "#214832",
+  "navigationColorDark": "#214832",
+  "navigationDividerColor": "#214832",
+  "navigationDividerColorDark": "#214832",
+  "backgroundColor": "#F7F8F4",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://bidap.netlify.app/icon-512.png",
+  "maskableIconUrl": "https://bidap.netlify.app/icon-maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android-keystore",
+    "alias": "bidap"
+  },
+  "appVersionCode": 6,
+  "appVersion": "0.0.6",
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://bidap.netlify.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://bidap.netlify.app/",
+  "minSdkVersion": 21,
+  "orientation": "portrait",
+  "fingerprints": [
+    {
+      "name": "release",
+      "value": "94:37:40:9E:52:C4:23:87:9F:CC:B9:74:2C:A3:19:5E:5D:D0:C1:0C:B1:EA:D1:72:13:CB:3B:BA:A7:14:85:FF"
+    }
+  ],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "displayOverride": []
+}
