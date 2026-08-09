@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { 
   auth, 
   googleProvider, 
@@ -111,6 +112,13 @@ export default function LoginPage() {
           </div>
         </div>
       </div>
+      <p className="mt-6 text-center text-xs font-bold text-[#667067]">
+        서비스를 이용하면{" "}
+        <Link href="/privacy" className="underline underline-offset-4 hover:text-[#214832]">
+          개인정보처리방침
+        </Link>
+        을 확인할 수 있습니다.
+      </p>
     </main>
   );
 }

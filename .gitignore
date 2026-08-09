@@ -44,3 +44,13 @@ next-env.d.ts
 bidap-service_account.json
 # Local Netlify folder
 .netlify
+
+# Android / Trusted Web Activity release artifacts and signing secrets
+/android/.gradle/
+/android/app/build/
+/android/build/
+/android/android-keystore
+/android/*.apk
+/android/*.aab
+/android/*.idsig
+/android/.env.android
