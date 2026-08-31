@@ -107,7 +107,7 @@ function isGeneratedEditWarning(warning: string) {
     text.startsWith("교시:") ||
     text.startsWith("단원 구성:") ||
     text.includes("수학 모의고사") ||
-    text.includes("사용자가 정답지를 수정하여 기존 채점 기록을 초기화했습니다.")
+    text.includes("사용자가 정답지를 수정하여")
   );
 }
 
@@ -502,7 +502,7 @@ export default function EditAnswerSheetPage() {
         unitMode
           ? `단원 구성: ${unitConfigs.map((unit) => `${unit.name || "단원"} ${unit.count}문항`).join(" · ")}`
           : "",
-        "사용자가 정답지를 수정하여 기존 채점 기록을 초기화했습니다.",
+        "사용자가 정답지를 수정하여 정답이 바뀐 문항의 풀이 기록만 초기화했습니다.",
       ].filter((warning): warning is string => Boolean(warning));
 
       await updateAnswerSheet(sheet.id, {
