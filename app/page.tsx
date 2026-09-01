@@ -1447,15 +1447,15 @@ export default function DashboardPage() {
             </div>
 
           <div className="min-w-0 border border-[#cfd7cc] bg-white p-2.5 shadow-xs sm:p-4 lg:order-2 lg:rounded-[18px] lg:border-[#e9ece9] lg:p-6 lg:shadow-none">
-            <div className="flex flex-col gap-3 border-b border-[#dfe4dc] pb-3 lg:flex-row lg:items-end lg:justify-between">
+            <div className="grid gap-3 border-b border-[#dfe4dc] pb-3 xl:grid-cols-[minmax(140px,1fr)_minmax(0,580px)] xl:items-end">
               <div>
-                <h2 className="text-base font-black text-[#101612] lg:text-[17px] lg:font-extrabold lg:text-[#1f2a23]">내 저장 정답지</h2>
-                <p className="mt-0.5 text-xs font-semibold text-[#667067]">
+                <h2 className="whitespace-nowrap text-base font-black text-[#101612] lg:text-[17px] lg:font-extrabold lg:text-[#1f2a23]">내 저장 정답지</h2>
+                <p className="mt-0.5 whitespace-nowrap text-xs font-semibold text-[#667067]">
                   {filteredSheets.length}개 표시 중 · 전체 {mySheets.length}개
                 </p>
               </div>
 
-              <div className="grid min-w-0 gap-2 lg:grid-cols-[260px_170px_150px]">
+              <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_170px_150px]">
                 <label className="block">
                   <span className="sr-only">문제 검색</span>
                   <input
@@ -1495,7 +1495,7 @@ export default function DashboardPage() {
                   <option value="exam">시험지</option>
                 </select>
               </div>
-              <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between xl:col-span-2">
                 <p className="text-[11px] font-bold text-[#667067]">
                   공유한 정답지는 숨기면 기본 목록에서 빠지고, 숨긴 공유 필터에서 다시 표시할 수 있습니다.
                 </p>
