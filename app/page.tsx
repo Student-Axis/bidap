@@ -1266,7 +1266,6 @@ export default function DashboardPage() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/icon.svg" alt="비답" className="h-8 w-8 shrink-0 lg:hidden" />
             <span className="truncate text-base font-black tracking-[-0.5px] text-[#1f2a23] sm:text-lg lg:text-[21px]">비답 대시보드</span>
-            <span className="hidden rounded-full bg-[#e4efe6] px-2.5 py-1 text-[10px] font-bold tracking-[0.5px] text-[#3a7a52] sm:inline lg:text-[11px]">BIDAP DASHBOARD</span>
           </div>
           <div className="flex min-w-fit shrink-0 flex-nowrap items-center gap-1 text-[11px] sm:gap-2.5 sm:text-xs lg:text-[13px]">
             <span className="hidden items-center gap-2 sm:flex">
@@ -1379,118 +1378,30 @@ export default function DashboardPage() {
           <div className="min-w-0 flex-1 lg:flex lg:flex-col">
 
             {/* 데스크톱 환영 배너 */}
-            <section className="relative mb-[26px] hidden overflow-hidden rounded-[20px] border border-[#e6ece6] bg-gradient-to-br from-[#f1f6f1] to-[#eef4ee] px-10 py-[38px] lg:order-1 lg:block">
-              <div className="relative z-[2] max-w-[560px]">
-                <h2 className="mb-3 text-[32px] font-extrabold tracking-[-0.6px] text-[#1f2a23]">안녕하세요!</h2>
-                <p className="mb-[26px] text-base font-medium text-[#5d6a61]">오늘도 시험 대비를 효율적으로 시작해보세요.</p>
-                <div className="flex flex-wrap gap-3.5">
+            <section className="mb-5 hidden rounded-[18px] border border-[#e6ece6] bg-[#f1f6f1] px-7 py-6 lg:order-1 lg:block">
+              <div className="flex items-center justify-between gap-6">
+                <div>
+                  <h2 className="text-2xl font-extrabold tracking-[-0.5px] text-[#1f2a23]">안녕하세요!</h2>
+                  <p className="mt-1 text-sm font-medium text-[#5d6a61]">오늘도 시험 대비를 효율적으로 시작해보세요.</p>
+                </div>
+                <div className="flex shrink-0 gap-2.5">
                   <button
                     onClick={() => router.push("/create-ocr")}
-                    className="inline-flex items-center gap-2.5 rounded-[13px] bg-[#2d6a46] px-6 py-3.5 text-base font-bold text-white transition hover:bg-[#25613f]"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#2d6a46] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#25613f]"
                   >
                     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
                     OCR 스캔 시작
                   </button>
                   <button
                     onClick={() => router.push("/create-manual")}
-                    className="inline-flex items-center gap-2.5 rounded-[13px] border-[1.5px] border-[#c4d2c8] bg-white px-6 py-3.5 text-base font-bold text-[#2d6a46] transition hover:border-[#2d6a46] hover:bg-[#f3f8f4]"
+                    className="inline-flex items-center gap-2 rounded-xl border-[1.5px] border-[#c4d2c8] bg-white px-5 py-3 text-sm font-bold text-[#2d6a46] transition hover:border-[#2d6a46] hover:bg-[#f3f8f4]"
                   >
                     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14"></path></svg>
                     정답지 만들기
                   </button>
                 </div>
               </div>
-              <div className="pointer-events-none absolute right-[38px] top-1/2 z-[1] -translate-y-1/2">
-                <svg width="360" height="220" viewBox="0 0 360 220" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <defs>
-                    <linearGradient id="bidapSheet" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#ffffff" />
-                      <stop offset="100%" stopColor="#f2f8f4" />
-                    </linearGradient>
-                    <linearGradient id="bidapBubble" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="#5aa178" />
-                      <stop offset="100%" stopColor="#2d6a46" />
-                    </linearGradient>
-                    <linearGradient id="bidapBadge" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor="#3f8358" />
-                      <stop offset="100%" stopColor="#214832" />
-                    </linearGradient>
-                    <filter id="bidapShadow" x="-30%" y="-30%" width="160%" height="160%">
-                      <feDropShadow dx="0" dy="8" stdDeviation="10" floodColor="#1f4631" floodOpacity="0.16" />
-                    </filter>
-                    <filter id="bidapShadowSm" x="-50%" y="-50%" width="200%" height="200%">
-                      <feDropShadow dx="0" dy="5" stdDeviation="6" floodColor="#1f4631" floodOpacity="0.22" />
-                    </filter>
-                  </defs>
-
-                  {/* 배경 소프트 블롭 */}
-                  <circle cx="116" cy="56" r="94" fill="#e3eee5" opacity="0.5" />
-                  <circle cx="302" cy="174" r="62" fill="#dcecdf" opacity="0.5" />
-                  <circle cx="320" cy="44" r="6" fill="#bcd9c6" />
-                  <circle cx="40" cy="156" r="5" fill="#bcd9c6" />
-                  <circle cx="332" cy="118" r="4" fill="#a9cdb6" />
-
-                  {/* 뒤쪽 카드 (깊이감) */}
-                  <g transform="rotate(8 256 120)">
-                    <rect x="210" y="58" width="116" height="120" rx="16" fill="#eef5f0" stroke="#d7e7dc" strokeWidth="1.5" />
-                    <rect x="226" y="78" width="58" height="9" rx="4.5" fill="#cfe3d6" />
-                    <rect x="226" y="98" width="84" height="6" rx="3" fill="#e0ece4" />
-                    <rect x="226" y="112" width="72" height="6" rx="3" fill="#e0ece4" />
-                    <rect x="226" y="126" width="80" height="6" rx="3" fill="#e0ece4" />
-                  </g>
-
-                  {/* 메인 OMR 답안카드 */}
-                  <g transform="rotate(-5 120 118)" filter="url(#bidapShadow)">
-                    <rect x="44" y="36" width="150" height="166" rx="16" fill="url(#bidapSheet)" stroke="#e2efe6" strokeWidth="1.5" />
-                    <rect x="62" y="54" width="62" height="12" rx="6" fill="url(#bidapBubble)" />
-                    <rect x="62" y="74" width="98" height="6" rx="3" fill="#e4eee7" />
-                    <g fill="none" stroke="#cfe0d3" strokeWidth="2">
-                      <circle cx="74" cy="102" r="7" /><circle cx="102" cy="102" r="7" /><circle cx="130" cy="102" r="7" /><circle cx="158" cy="102" r="7" />
-                      <circle cx="74" cy="126" r="7" /><circle cx="102" cy="126" r="7" /><circle cx="130" cy="126" r="7" /><circle cx="158" cy="126" r="7" />
-                      <circle cx="74" cy="150" r="7" /><circle cx="102" cy="150" r="7" /><circle cx="130" cy="150" r="7" /><circle cx="158" cy="150" r="7" />
-                      <circle cx="74" cy="174" r="7" /><circle cx="102" cy="174" r="7" /><circle cx="130" cy="174" r="7" /><circle cx="158" cy="174" r="7" />
-                    </g>
-                    <circle cx="102" cy="102" r="7" fill="url(#bidapBubble)" />
-                    <circle cx="158" cy="126" r="7" fill="url(#bidapBubble)" />
-                    <circle cx="74" cy="150" r="7" fill="url(#bidapBubble)" />
-                    <circle cx="130" cy="174" r="7" fill="url(#bidapBubble)" />
-                    <g fill="#dbe8df">
-                      <rect x="50" y="99" width="5" height="6" rx="2" /><rect x="50" y="123" width="5" height="6" rx="2" /><rect x="50" y="147" width="5" height="6" rx="2" /><rect x="50" y="171" width="5" height="6" rx="2" />
-                    </g>
-                  </g>
-
-                  {/* 채점 완료 뱃지 */}
-                  <g filter="url(#bidapShadowSm)">
-                    <circle cx="196" cy="62" r="22" fill="url(#bidapBadge)" />
-                    <path d="M186 62.5 l6.5 6.5 L208 53.5" stroke="#ffffff" strokeWidth="3.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-                  </g>
-                </svg>
-              </div>
             </section>
-
-            {/* 데스크톱 주요 기능 — 컴팩트 바로가기 (내 저장 정답지 아래로 배치) */}
-            <div className="mt-8 hidden lg:order-3 lg:block">
-              <h3 className="mb-3 text-[15px] font-extrabold tracking-[-0.2px] text-[#5a675d]">주요 기능 바로가기</h3>
-              <div className="flex flex-wrap gap-2.5">
-                {[
-                  { title: "OCR 촬영 스캔", href: "/create-ocr", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg> },
-                  { title: "수동 OMR 기입", href: "/create-manual", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path></svg> },
-                  { title: "공유 답지 찾기", href: "/shared", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m21 21-4.3-4.3"></path></svg> },
-                  { title: "문제집별 현황", href: "/progress", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><rect x="7" y="11" width="3" height="6"></rect><rect x="13" y="7" width="3" height="10"></rect></svg> },
-                  { title: "스터디 방", href: "/rooms", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11"></path></svg> },
-                  { title: "학습 인사이트", href: "/insights", icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"></path><path d="M8 17V9"></path><path d="M13 17V5"></path><path d="M18 17v-6"></path></svg> },
-                ].map((chip) => (
-                  <button
-                    key={chip.href}
-                    onClick={() => router.push(chip.href)}
-                    className="inline-flex items-center gap-2 rounded-full border border-[#e3e8e3] bg-white px-4 py-2.5 text-sm font-bold text-[#36443b] transition hover:border-[#c4d2c8] hover:bg-[#f3f8f4] hover:text-[#2d6a46]"
-                  >
-                    <span className="text-[#2d6a46]">{chip.icon}</span>
-                    {chip.title}
-                  </button>
-                ))}
-              </div>
-            </div>
 
             {/* 모바일 환영 배너 (데스크톱 배너의 모바일판 — 일러스트 생략) */}
             <section className="mb-3 overflow-hidden rounded-2xl border border-[#e6ece6] bg-gradient-to-br from-[#f1f6f1] to-[#eef4ee] px-4 py-4 lg:hidden">
