@@ -185,7 +185,7 @@ export default function DashboardPage() {
   const [groupEditor, setGroupEditor] = useState<{ mode: "create" | "edit"; group?: AnswerSheetGroup } | null>(null);
   const [groupName, setGroupName] = useState("");
   const [selectedGroupSheetIds, setSelectedGroupSheetIds] = useState<number[]>([]);
-  const [expandedGroupIds, setExpandedGroupIds] = useState<number[]>([]);
+  const [activeGroupId, setActiveGroupId] = useState<number | null>(null);
   const [groupSheetSearch, setGroupSheetSearch] = useState("");
   const [savingGroup, setSavingGroup] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -302,6 +302,11 @@ export default function DashboardPage() {
     });
   }, [filteredSheetIdSet, purposeFilter, searchQuery, sheetGroups, statusFilter]);
 
+  const activeGroup = sheetGroups.find((group) => group.id === activeGroupId) ?? null;
+  const activeGroupSheets = (activeGroup?.sheets ?? []).filter(
+    (sheet) => statusFilter === "sharedHidden" || !(sheet.isShared && !sheet.importedFromShare && sheet.sharedHidden),
+  );
+
   const groupSheetCandidates = useMemo(() => {
     const query = groupSheetSearch.trim().toLowerCase();
     if (!query) return mySheets;
@@ -406,10 +411,9 @@ export default function DashboardPage() {
       const groups = data as AnswerSheetGroup[];
       setSheetGroups(groups);
       saveOfflineGroups(uid, groups);
-      setExpandedGroupIds((current) => {
-        const groupIds = new Set(groups.map((group) => group.id));
-        return current.filter((id) => groupIds.has(id));
-      });
+      setActiveGroupId((current) =>
+        current !== null && groups.some((group) => group.id === current) ? current : null,
+      );
     } catch (error) {
       console.error(error);
     }
@@ -430,10 +434,9 @@ export default function DashboardPage() {
       setIsAdmin(Boolean(data.isAdmin));
       setOfflineMode(false);
       setDashboardError(null);
-      setExpandedGroupIds((current) => {
-        const groupIds = new Set(groups.map((group) => group.id));
-        return current.filter((id) => groupIds.has(id));
-      });
+      setActiveGroupId((current) =>
+        current !== null && groups.some((group) => group.id === current) ? current : null,
+      );
       if (typeof window !== "undefined") {
         persistSheetCache(currentUser.uid, sheets);
         saveOfflineGroups(currentUser.uid, groups);
@@ -566,9 +569,7 @@ export default function DashboardPage() {
 
   const toggleGroupDetail = (groupId: number, event: React.MouseEvent) => {
     event.stopPropagation();
-    setExpandedGroupIds((current) =>
-      current.includes(groupId) ? current.filter((id) => id !== groupId) : [...current, groupId],
-    );
+    setActiveGroupId(groupId);
   };
 
   const handleSaveGroup = async () => {
@@ -1103,7 +1104,6 @@ export default function DashboardPage() {
   };
 
   const renderGroupRow = (group: AnswerSheetGroup) => {
-    const isExpanded = expandedGroupIds.includes(group.id);
     const groupSheets = group.sheets ?? [];
     const canShare = !group.importedFromShare && !groupSheets.some((sheet) => sheet.importedFromShare);
     const visibleGroupSheets =
@@ -1136,7 +1136,7 @@ export default function DashboardPage() {
                   {groupSheets.length > 0
                     ? hiddenGroupSheetCount > 0
                       ? `포함된 정답지 ${hiddenGroupSheetCount}개 숨김`
-                      : "포함된 정답지는 자세히에서 확인"
+                      : "그룹을 열어 정답지 확인"
                     : "정답지 없음"}
                 </p>
               </div>
@@ -1153,10 +1153,10 @@ export default function DashboardPage() {
               type="button"
               onClick={(event) => toggleGroupDetail(group.id, event)}
               aria-label={`${group.name} 상세 보기`}
-              title={isExpanded ? "접기" : "자세히"}
+              title="그룹 열기"
               className="h-10 border border-[#214832] bg-white px-2.5 text-[11px] font-black text-[#214832] hover:bg-[#eef6e9] cursor-pointer md:h-8"
             >
-              {isExpanded ? "접기" : "자세히"}
+              열기
             </button>
             {group.isShared ? (
               <>
@@ -1236,19 +1236,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {isExpanded && (
-          <div className="mt-3 border-t border-[#edf0ec] pt-3">
-            {visibleGroupSheets.length === 0 ? (
-              <p className="text-xs font-bold text-[#8a948c]">
-                {groupSheets.length > 0 ? "표시할 정답지가 없습니다." : "그룹에 포함된 정답지가 없습니다."}
-              </p>
-            ) : (
-              <div className="grid gap-2">
-                {visibleGroupSheets.map((sheet) => renderSheetRow(sheet))}
-              </div>
-            )}
-          </div>
-        )}
       </div>
     );
   };
@@ -1557,7 +1544,51 @@ export default function DashboardPage() {
           </div>
         </div>
       </section>
-      {!groupEditor && !shareDialog && (
+      {activeGroup && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 px-3 py-4 sm:py-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="group-detail-title"
+          onClick={() => setActiveGroupId(null)}
+        >
+          <div
+            className="grid max-h-[calc(100dvh-32px)] w-full max-w-2xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden border border-[#cfd7cc] bg-white shadow-xl sm:max-h-[92vh]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#dfe4dc] p-4">
+              <div className="min-w-0">
+                <p className="text-xs font-black text-[#214832]">정답지 그룹</p>
+                <h2 id="group-detail-title" className="mt-1 truncate text-xl font-black text-[#101612]">
+                  {activeGroup.name}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveGroupId(null)}
+                className="h-10 w-10 shrink-0 border border-[#cfd7cc] bg-white text-lg font-black"
+                aria-label="그룹 닫기"
+              >
+                ×
+              </button>
+            </div>
+            <div className="overflow-y-auto p-4">
+              {activeGroupSheets.length === 0 ? (
+                <p className="py-10 text-center text-xs font-bold text-[#8a948c]">
+                  {(activeGroup.sheets ?? []).length > 0
+                    ? "표시할 정답지가 없습니다."
+                    : "그룹에 포함된 정답지가 없습니다."}
+                </p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {activeGroupSheets.map((sheet) => renderSheetRow(sheet))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {!activeGroup && !groupEditor && !shareDialog && (
         <button
           type="button"
           onClick={() => openGroupEditor()}
