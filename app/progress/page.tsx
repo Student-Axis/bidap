@@ -392,36 +392,50 @@ export default function ProgressPage() {
                           {getPurposeLabel(sheet.purpose)}
                         </span>
                       </div>
-                      <p className="mt-1 truncate text-xs font-medium text-[#8a948b]">상세 현황은 자세히에서 확인</p>
                     </div>
-                    <span className="shrink-0 rounded-full border-[1.5px] border-[#214832] bg-[#eef6e9] px-2.5 py-1 text-[11px] font-bold text-[#214832]">
-                      {status.label}
-                    </span>
-                  </div>
-
-                  <div className="mt-3.5 grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleSheetDetail(sheet.id)}
-                      className="h-11 rounded-xl border-[1.5px] border-[#cfd8d0] bg-white px-3 text-xs font-bold text-[#36443b] transition-colors hover:border-[#2d6a46] hover:bg-[#eef3ef]"
-                    >
-                      {isExpanded ? "접기" : "자세히"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void openSheetInsight(sheet)}
-                      disabled={sheet.id === undefined || insightLoading}
-                      className="h-11 rounded-xl border-[1.5px] border-[#cfd8d0] bg-[#fbfcfa] px-3 text-xs font-bold text-[#214832] transition-colors hover:border-[#2d6a46] hover:bg-[#eef6e9] disabled:cursor-wait disabled:opacity-50"
-                    >
-                      인사이트
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => sheet.id && router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
-                      className="h-11 rounded-xl border-[1.5px] border-[#214832] bg-[#214832] px-3 text-xs font-bold text-white transition-colors hover:bg-[#1a3a28]"
-                    >
-                      열기
-                    </button>
+                    <div className="flex shrink-0 items-start gap-1.5">
+                      <span className="rounded-full border-[1.5px] border-[#214832] bg-[#eef6e9] px-2.5 py-1 text-[11px] font-bold text-[#214832]">
+                        {status.label}
+                      </span>
+                      <details className="group relative">
+                        <summary
+                          className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-full text-2xl font-bold leading-none text-[#566158] hover:bg-[#eef3ef] [&::-webkit-details-marker]:hidden"
+                          aria-label={`${sheet.title} 메뉴`}
+                        >
+                          ⋮
+                        </summary>
+                        <div className="absolute right-0 z-20 mt-1 grid min-w-32 overflow-hidden rounded-xl border border-[#dfe4dc] bg-white py-1 shadow-lg">
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              toggleSheetDetail(sheet.id);
+                              event.currentTarget.closest("details")?.removeAttribute("open");
+                            }}
+                            className="px-4 py-2.5 text-left text-sm font-bold text-[#36443b] hover:bg-[#eef3ef]"
+                          >
+                            {isExpanded ? "상세 접기" : "상세 보기"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.currentTarget.closest("details")?.removeAttribute("open");
+                              void openSheetInsight(sheet);
+                            }}
+                            disabled={sheet.id === undefined || insightLoading}
+                            className="px-4 py-2.5 text-left text-sm font-bold text-[#214832] hover:bg-[#eef6e9] disabled:cursor-wait disabled:opacity-50"
+                          >
+                            인사이트
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => sheet.id && router.push(`/grading/${sheet.id}?mode=${getRouteMode(sheet.purpose)}`)}
+                            className="px-4 py-2.5 text-left text-sm font-bold text-[#214832] hover:bg-[#eef6e9]"
+                          >
+                            문제집 열기
+                          </button>
+                        </div>
+                      </details>
+                    </div>
                   </div>
 
                   {isExpanded && (
